@@ -1,4 +1,4 @@
-use domain::{DeltaDetected, DeltaKind, Effect, ScopeSnapshotId, TargetKind};
+use domain::{DeltaDetected, DeltaKind, Effect, ScopeSnapshotId, ScopeSource, TargetKind};
 use scope_engine::ScopeEngine;
 use sqlx::{SqliteConnection, SqlitePool};
 
@@ -26,13 +26,22 @@ pub(crate) async fn load_published_head(
     .await?)
 }
 
-/// Persist the reviewed document and seal its rules before replacing the program's active scope.
+/// Persist the reviewed or platform-native document and seal its rules before replacing the active scope.
 pub async fn publish_reviewed_scope(
     pool: &SqlitePool,
     engine: &ScopeEngine,
     clock: impl Fn() -> Result<u64, StorageError>,
 ) -> Result<Option<DeltaDetected>, StorageError> {
     let snapshot = engine.snapshot();
+    let (source_str, default_provenance) = match (snapshot.source, &snapshot.platform) {
+        (ScopeSource::ManualReviewed, None) => ("manual_reviewed", "manual_reviewed"),
+        (ScopeSource::PlatformNative, Some(_)) => ("platform_native", "platform_native"),
+        _ => return Err(StorageError::InactiveScope),
+    };
+    let platform = snapshot.platform.as_ref();
+    let platform_str = platform.map_or("manual", |p| p.kind.as_str());
+    let external_program_id = platform.map(|p| p.external_program_id.as_str());
+
     let validity = snapshot.valid_from..snapshot.expires_at;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let now = clock()?;
@@ -72,25 +81,54 @@ pub async fn publish_reviewed_scope(
         return Err(StorageError::RevisionCollision);
     }
 
-    sqlx::query(
-        "INSERT INTO programs (id, platform, state, policy_profile)
-         VALUES (?, 'manual', 'active', 'passive_inventory') ON CONFLICT (id) DO NOTHING",
-    )
-    .bind(&snapshot.program_id.0)
-    .execute(&mut *tx)
-    .await?;
+    let bound: Option<(String, Option<String>)> =
+        sqlx::query_as("SELECT platform, external_program_id FROM programs WHERE id = ?")
+            .bind(&snapshot.program_id.0)
+            .fetch_optional(&mut *tx)
+            .await?;
+    match bound {
+        Some((bound_platform, bound_external)) => {
+            // Legacy manual programs may carry an external ID; only platform imports compare it.
+            if bound_platform != platform_str
+                || (platform.is_some() && bound_external.as_deref() != external_program_id)
+            {
+                return Err(StorageError::ProgramMismatch);
+            }
+        }
+        None => {
+            sqlx::query(
+                "INSERT INTO programs (id, platform, external_program_id, state, policy_profile)
+                 VALUES (?, ?, ?, 'active', 'passive_inventory')",
+            )
+            .bind(&snapshot.program_id.0)
+            .bind(platform_str)
+            .bind(external_program_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|error| match &error {
+                sqlx::Error::Database(db) if db.is_unique_violation() => {
+                    StorageError::ProgramMismatch
+                }
+                _ => StorageError::Sqlite(error),
+            })?;
+        }
+    }
     sqlx::query(
         "INSERT INTO scope_snapshots (
-             id, program_id, source, source_hash, fetched_at, valid_from, expires_at, supersedes_id
-         ) VALUES (?, ?, 'manual_reviewed', ?, ?, ?, ?, ?)",
+             id, program_id, source, source_hash, fetched_at, valid_from, expires_at, supersedes_id,
+             platform_origin, platform_payload_blake3
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&snapshot.id.0)
     .bind(&snapshot.program_id.0)
+    .bind(source_str)
     .bind(digest.as_str())
     .bind(now_sql)
     .bind(valid_from)
     .bind(expires_at)
     .bind(previous)
+    .bind(platform.map(|p| p.origin.as_str()))
+    .bind(platform.map(|p| p.payload_blake3.as_str()))
     .execute(&mut *tx)
     .await?;
     for (ordinal, rule) in snapshot.rules.iter().enumerate() {
@@ -105,10 +143,11 @@ pub async fn publish_reviewed_scope(
             TargetKind::Ip => "ip",
             TargetKind::Cidr => "cidr",
         };
+        let provenance = rule.provenance.as_deref().unwrap_or(default_provenance);
         sqlx::query(
             "INSERT INTO scope_rules (
                  id, scope_snapshot_id, ordinal, effect, target_type, target, action_policy_json, provenance
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, 'manual_reviewed')",
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&rule.id.0)
         .bind(&snapshot.id.0)
@@ -117,6 +156,7 @@ pub async fn publish_reviewed_scope(
         .bind(target_type)
         .bind(&rule.target)
         .bind(serde_json::to_string(&rule.actions)?)
+        .bind(provenance)
         .execute(&mut *tx)
         .await?;
     }

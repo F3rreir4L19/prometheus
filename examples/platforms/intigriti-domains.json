@@ -1,0 +1,13 @@
+{
+  "domains": {
+    "id": "c0ffee00-0000-4000-8000-000000000007",
+    "createdAt": 1764000000,
+    "content": [
+      { "id": "d1", "type": { "id": 1, "value": "Wildcard" }, "endpoint": "*.acme.test", "tier": { "id": 2, "value": "Tier 2" }, "description": null },
+      { "id": "d2", "type": { "id": 2, "value": "Url" }, "endpoint": "admin.acme.test", "tier": { "id": 5, "value": "Out Of Scope" }, "description": "Internal" },
+      { "id": "d3", "type": { "id": 3, "value": "IpRange" }, "endpoint": "198.51.100.0/24", "tier": { "id": 1, "value": "No Bounty" }, "description": null },
+      { "id": "d4", "type": { "id": 2, "value": "Url" }, "endpoint": "legacy.acme.test", "tier": null, "description": "Tier not set" },
+      { "id": "d5", "type": { "id": 4, "value": "Android" }, "endpoint": "test.acme.android", "tier": { "id": 3, "value": "Tier 3" }, "description": null }
+    ]
+  }
+}
