@@ -13,7 +13,8 @@ O documento normalizado carrega um bloco `platform` com a plataforma, o identifi
 ## Fail-closed
 
 - Uma exclusão de ativo web, ou de tipo desconhecido, que não pode ser compilada recusa o documento inteiro e lista a proveniência do item. Descartar a exclusão deixaria um wildcard permitido cobrir o alvo excluído. `--accept-unresolved-exclusions` emite o documento mesmo assim e registra os itens no relatório, para revisão explícita. Exclusões de apps móveis, hardware e código-fonte não afetam alvos web e são apenas contadas.
-- Um item sem tier reconhecido ou com tier desconhecido vira exclusão.
+- Um item sem tier reconhecido vira exclusão. Os tiers aceitos da Intigriti são exatamente `Tier 1` a `Tier 5` e `No Bounty`. Qualquer outro valor, como `Tier pending`, bloqueia.
+- Um payload que identifica outro programa recusa o documento. No Bugcrowd, `engagement_id` precisa ser igual a `--program`.
 - Uma inclusão de tipo desconhecido, ambíguo ou não suportado (apps móveis, código-fonte, hardware, texto livre) fica retida e não vira regra. O alvo continua `UNKNOWN`, portanto bloqueado. O relatório conta os itens retidos.
 - Um campo semântico ausente ou com valor desconhecido (`eligible_for_submission`, `in_scope`, tier ou tipo da Intigriti) retém a inclusão ou recusa o documento quando o item puder ser uma exclusão.
 - Um payload paginado com página seguinte recusa o documento. O cliente HTTP segue a paginação até o fim, com limite de páginas e de bytes, antes de compilar.

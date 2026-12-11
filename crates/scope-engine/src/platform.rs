@@ -29,6 +29,8 @@ pub enum PlatformImportError {
     IncompletePagination,
     #[error("invalid external program identifier or origin")]
     InvalidIdentifier,
+    #[error("platform payload belongs to another program")]
+    ProgramMismatch,
     #[error("snapshot validity must be positive and at most 7 days")]
     InvalidValidity,
     #[error("item {0} appears twice with different contents")]
@@ -125,7 +127,7 @@ pub fn import_platform_payload(
 
     let items = match options.platform {
         PlatformKind::HackerOne => parse_hackerone(raw)?,
-        PlatformKind::Bugcrowd => parse_bugcrowd(raw)?,
+        PlatformKind::Bugcrowd => parse_bugcrowd(raw, &options.external_program_id)?,
         PlatformKind::Intigriti => parse_intigriti(raw)?,
     };
 
@@ -415,7 +417,7 @@ fn parse_intigriti(raw: &[u8]) -> Result<Vec<Item>, PlatformImportError> {
                 .map(|value| value.trim().to_ascii_lowercase());
             let placement = match tier.as_deref() {
                 Some(value) if value.contains("out of scope") => Placement::OutOfScope,
-                Some(value) if value.starts_with("tier ") || value == "no bounty" => {
+                Some("tier 1" | "tier 2" | "tier 3" | "tier 4" | "tier 5" | "no bounty") => {
                     Placement::InScope
                 }
                 _ => Placement::Unknown,
@@ -479,9 +481,12 @@ struct BugcrowdTarget {
     category: String,
 }
 
-fn parse_bugcrowd(raw: &[u8]) -> Result<Vec<Item>, PlatformImportError> {
+fn parse_bugcrowd(raw: &[u8], expected: &str) -> Result<Vec<Item>, PlatformImportError> {
     let response: BugcrowdScopeResponse =
         serde_json::from_slice(raw).map_err(|_| PlatformImportError::InvalidPayload)?;
+    if response.data.engagement_id != expected {
+        return Err(PlatformImportError::ProgramMismatch);
+    }
     let engagement = provenance_part(&response.data.engagement_id);
     let mut items = Vec::new();
     for group in response.data.target_groups {

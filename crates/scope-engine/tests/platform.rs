@@ -261,15 +261,30 @@ fn intigriti_unknown_tier_becomes_an_exclusion() {
     assert_eq!(import.audit.unknown_placement_denied, 1);
     assert_eq!(import.audit.held_inclusions, 1);
 
-    let bonus = String::from_utf8(INTIGRITI.to_vec())
-        .unwrap()
-        .replace(r#""value": "Tier 2""#, r#""value": "Bonus""#);
-    let import =
-        import_platform_payload(bonus.as_bytes(), options(PlatformKind::Intigriti)).unwrap();
-    assert_eq!(
-        decide(&import, Action::Http, "www.acme.test"),
-        Decision::Deny
+    for tier in ["Bonus", "Tier 999", "Tier pending", "Tier 2 (pending)"] {
+        let changed = String::from_utf8(INTIGRITI.to_vec())
+            .unwrap()
+            .replace(r#""value": "Tier 2""#, &format!(r#""value": "{tier}""#));
+        let import =
+            import_platform_payload(changed.as_bytes(), options(PlatformKind::Intigriti)).unwrap();
+        assert_eq!(
+            decide(&import, Action::Http, "www.acme.test"),
+            Decision::Deny,
+            "{tier}"
+        );
+    }
+}
+
+#[test]
+fn bugcrowd_payload_must_belong_to_the_requested_engagement() {
+    let other = import_platform_payload(
+        BUGCROWD,
+        PlatformImportOptions {
+            external_program_id: "another-engagement".into(),
+            ..options(PlatformKind::Bugcrowd)
+        },
     );
+    assert!(matches!(other, Err(PlatformImportError::ProgramMismatch)));
 }
 
 #[test]
