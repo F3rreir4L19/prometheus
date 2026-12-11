@@ -13,6 +13,7 @@ use serde::Serialize;
 
 mod control;
 mod passive;
+mod platforms;
 
 #[derive(Parser)]
 #[command(about = "Prometheus scope audit and local asset inventory")]
@@ -39,6 +40,8 @@ enum Command {
         #[arg(long)]
         db: PathBuf,
     },
+    /// Normalize an official platform scope into a document for review. Never publishes.
+    ImportPlatformScope(platforms::ImportArgs),
     /// Synchronize a local or passive provider inventory and calculate deltas.
     PassiveSync(passive::SyncArgs),
     /// Send periodic signed heartbeats to the control plane.
@@ -97,6 +100,7 @@ async fn main() -> Result<()> {
             action,
         } => shadow(&scope, &targets, action.into()),
         Command::PublishScope { scope, db } => passive::publish_scope(&scope, &db).await,
+        Command::ImportPlatformScope(args) => platforms::import(args).await,
         Command::PassiveSync(args) => passive::sync(args).await,
         Command::Heartbeat(args) => control::heartbeat(args).await,
     }

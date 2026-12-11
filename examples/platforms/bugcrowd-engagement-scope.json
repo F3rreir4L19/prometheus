@@ -1,0 +1,24 @@
+{
+  "data": {
+    "engagement_id": "acme-bbp",
+    "target_groups": [
+      {
+        "id": "in-scope",
+        "in_scope": true,
+        "targets": [
+          { "id": "t1", "name": "*.acme.test", "uri": null, "category": "website" },
+          { "id": "t2", "name": "Public API", "uri": "https://api.acme.test/v2", "category": "api" },
+          { "id": "t3", "name": "Acme smart lock", "uri": null, "category": "iot" }
+        ]
+      },
+      {
+        "id": "out-of-scope",
+        "in_scope": false,
+        "targets": [
+          { "id": "t4", "name": "status.acme.test", "uri": null, "category": "website" },
+          { "id": "t5", "name": "Acme iOS app", "uri": null, "category": "ios" }
+        ]
+      }
+    ]
+  }
+}

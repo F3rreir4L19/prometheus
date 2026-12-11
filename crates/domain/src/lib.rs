@@ -49,6 +49,36 @@ pub enum Decision {
     Unknown,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlatformKind {
+    HackerOne,
+    Bugcrowd,
+    Intigriti,
+}
+
+impl PlatformKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::HackerOne => "hackerone",
+            Self::Bugcrowd => "bugcrowd",
+            Self::Intigriti => "intigriti",
+        }
+    }
+}
+
+/// Where a platform-native snapshot came from. Never carries credentials.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlatformProvenance {
+    pub kind: PlatformKind,
+    pub external_program_id: String,
+    /// `fixture` or the API path that was read, without host, query secrets or credentials.
+    pub origin: String,
+    /// BLAKE3 of the raw platform payload the rules were compiled from.
+    pub payload_blake3: String,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Program {
     pub id: ProgramId,
@@ -73,6 +103,8 @@ pub struct ScopeSnapshot {
     pub id: ScopeSnapshotId,
     pub program_id: ProgramId,
     pub source: ScopeSource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<PlatformProvenance>,
     pub valid_from: u64,
     pub expires_at: u64,
     pub supersedes_id: Option<ScopeSnapshotId>,
@@ -137,6 +169,8 @@ pub struct ScopeRule {
     pub kind: TargetKind,
     pub target: String,
     pub actions: Vec<Action>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

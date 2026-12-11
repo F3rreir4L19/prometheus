@@ -266,7 +266,7 @@ fn read_scope(path: &Path) -> Result<ScopeEngine> {
     Ok(ScopeEngine::from_yaml(&document)?)
 }
 
-fn read_bounded(path: &Path, max_bytes: usize) -> Result<Vec<u8>> {
+pub(crate) fn read_bounded(path: &Path, max_bytes: usize) -> Result<Vec<u8>> {
     #[cfg(unix)]
     let file = {
         use rustix::fs::{open, Mode, OFlags};

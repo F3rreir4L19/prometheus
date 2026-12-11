@@ -12,8 +12,12 @@ use storage::{
 async fn seed(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     sqlx::raw_sql(
         "INSERT INTO programs VALUES ('p', 'manual', 'lab', 'active', 'lab');
-         INSERT INTO scope_snapshots VALUES ('s1', 'p', 'manual_reviewed', 'digest', 0, 0, 10, NULL);
-         INSERT INTO scope_snapshots VALUES ('s2', 'p', 'manual_reviewed', 'digest2', 0, 0, 20, 's1');
+         INSERT INTO scope_snapshots
+            (id, program_id, source, source_hash, fetched_at, valid_from, expires_at, supersedes_id)
+            VALUES ('s1', 'p', 'manual_reviewed', 'digest', 0, 0, 10, NULL);
+         INSERT INTO scope_snapshots
+            (id, program_id, source, source_hash, fetched_at, valid_from, expires_at, supersedes_id)
+            VALUES ('s2', 'p', 'manual_reviewed', 'digest2', 0, 0, 20, 's1');
          INSERT INTO program_scope_heads VALUES ('p', 's1');
          INSERT INTO assets VALUES ('a1', 'p', 'host', 'lab.example', 1, 1);
          INSERT INTO observations

@@ -45,6 +45,8 @@ pub enum StorageError {
     InactiveScope,
     #[error("scope revision does not supersede the current head")]
     RevisionConflict,
+    #[error("program ID is already bound to another platform or external program")]
+    ProgramMismatch,
     #[error("scope revision ID already has different contents")]
     RevisionCollision,
     #[error("invalid passive inventory timestamp")]

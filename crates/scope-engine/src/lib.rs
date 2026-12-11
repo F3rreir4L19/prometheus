@@ -1,5 +1,6 @@
 //! Offline deterministic authorization over an explicitly selected immutable snapshot.
 
+pub mod platform;
 mod target;
 
 use std::collections::HashSet;
@@ -78,9 +79,14 @@ impl ScopeEngine {
         if document.version != 1 {
             return Err(ScopeError::UnsupportedVersion);
         }
-        let snapshot = document.snapshot;
-        if snapshot.source != ScopeSource::ManualReviewed
-            || !valid_id(&snapshot.id.0)
+        if !valid_provenance(&document.snapshot) {
+            return Err(ScopeError::InvalidSnapshot);
+        }
+        Self::compile(document.snapshot, blake3::hash(input))
+    }
+
+    fn compile(snapshot: ScopeSnapshot, source_hash: blake3::Hash) -> Result<Self, ScopeError> {
+        if !valid_id(&snapshot.id.0)
             || !valid_id(&snapshot.program_id.0)
             || snapshot.valid_from >= snapshot.expires_at
             || snapshot
@@ -94,7 +100,14 @@ impl ScopeEngine {
         let mut ids = HashSet::new();
         let mut matchers = Vec::with_capacity(snapshot.rules.len());
         for (index, rule) in snapshot.rules.iter().enumerate() {
-            if !valid_id(&rule.id.0) || !ids.insert(&rule.id) || rule.actions.is_empty() {
+            if !valid_id(&rule.id.0)
+                || !ids.insert(&rule.id)
+                || rule.actions.is_empty()
+                || rule
+                    .provenance
+                    .as_deref()
+                    .is_some_and(|p| !valid_label(p, 256))
+            {
                 return Err(ScopeError::InvalidRule(index));
             }
             let matcher =
@@ -103,7 +116,7 @@ impl ScopeEngine {
         }
         Ok(Self {
             snapshot,
-            source_hash: blake3::hash(input),
+            source_hash,
             matchers,
         })
     }
@@ -213,6 +226,33 @@ fn valid_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
+}
+
+/// Reviewed manual documents carry no platform block. Platform-native documents name the
+/// platform, the payload digest and the provenance of every rule. Feeds and inferences never import.
+fn valid_provenance(snapshot: &ScopeSnapshot) -> bool {
+    match (snapshot.source, &snapshot.platform) {
+        (ScopeSource::ManualReviewed, None) => true,
+        (ScopeSource::PlatformNative, Some(platform)) => {
+            valid_label(&platform.external_program_id, 128)
+                && valid_label(&platform.origin, 256)
+                && platform.payload_blake3.len() == 64
+                && platform
+                    .payload_blake3
+                    .bytes()
+                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+                && snapshot.rules.iter().all(|rule| rule.provenance.is_some())
+        }
+        _ => false,
+    }
+}
+
+fn valid_label(label: &str, max: usize) -> bool {
+    !label.is_empty()
+        && label.len() <= max
+        && label
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_.:/".contains(&byte))
 }
 
 #[cfg(test)]
