@@ -34,7 +34,7 @@ O snapshot importado vale de `now` até `now + ttl`, com TTL padrão de 24 horas
 |---|---|---|---|
 | HackerOne | `GET /v1/hackers/programs/{handle}/structured_scopes`, `page[size]=100`, segue `links.next` | Basic com usuário e token da API | Confirmado na referência oficial |
 | Intigriti | `GET /external/researcher/v1/programs/{id}` e `GET .../programs/{id}/domains/{versionId}` | Bearer com token pessoal | Confirmado pela ferramenta oficial `intigriti/iqs`. Exclusão quando o tier contém "out of scope" |
-| Bugcrowd | `GET https://hacker-api.bugcrowd.com/v1/engagements/{id}/scope` | `Authorization: Token …` | Endpoint confirmado. O formato da resposta não está publicado. O parser aceita um formato provisório estrito e recusa qualquer divergência até a confirmação com uma resposta real |
+| Bugcrowd | `GET https://hacker-api.bugcrowd.com/v1/engagements/{id}/scope` | `Authorization: Token …` | Confirmado com respostas reais. Listas `in_scope` (com `id`) e `out_of_scope` (sem `id`, identificado por posição e valor). Muitos alvos em escopo são nomes de exibição sem host e ficam retidos. `--program` é o UUID do engagement |
 
 O cliente aceita somente HTTPS com TLS validado, ou HTTP de loopback numérico em testes. Redirects estão desabilitados, e cada requisição tem timeout próprio. O payload agregado é limitado a 4 MiB. Credenciais vêm de variáveis de ambiente e nunca aparecem em `Debug`, erros, relatórios ou no documento.
 

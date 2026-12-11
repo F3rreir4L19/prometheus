@@ -35,7 +35,11 @@ pub enum PlatformImportError {
     InvalidValidity,
     #[error("item {0} appears twice with different contents")]
     ConflictingDuplicate(String),
-    #[error("{} exclusion(s) cannot be compiled; review them or accept explicitly", .0.len())]
+    #[error(
+        "{} exclusion(s) cannot be compiled; review them or accept explicitly: {}",
+        .0.len(),
+        .0.join(", ")
+    )]
     UnresolvedExclusions(Vec<String>),
     #[error("normalized document failed scope validation: {0}")]
     Scope(#[from] ScopeError),
@@ -448,75 +452,68 @@ fn parse_intigriti(raw: &[u8]) -> Result<Vec<Item>, PlatformImportError> {
         .collect())
 }
 
-// Bugcrowd Hacker API: GET /v1/engagements/{id}/scope. The response format is not published,
-// so this provisional format is strict and any divergence refuses the payload.
+// Bugcrowd Hacker API: GET /v1/engagements/{id}/scope, confirmed against live responses.
+// In-scope targets are often display names without a host; those stay held. Out-of-scope
+// entries carry no ID, so their position and value identify them.
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct BugcrowdScopeResponse {
-    data: BugcrowdScope,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct BugcrowdScope {
     engagement_id: String,
-    target_groups: Vec<BugcrowdGroup>,
+    in_scope: Vec<BugcrowdInScope>,
+    out_of_scope: Vec<BugcrowdOutOfScope>,
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct BugcrowdGroup {
+struct BugcrowdInScope {
     id: String,
-    in_scope: bool,
-    targets: Vec<BugcrowdTarget>,
+    #[serde(rename = "type")]
+    kind: String,
+    value: String,
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct BugcrowdTarget {
-    id: String,
-    name: String,
-    uri: Option<String>,
-    category: String,
+struct BugcrowdOutOfScope {
+    #[serde(rename = "type")]
+    kind: String,
+    value: String,
+}
+
+fn bugcrowd_class(kind: &str) -> AssetClass {
+    match kind.trim().to_ascii_lowercase().as_str() {
+        "website" | "api" => AssetClass::Web,
+        "network" => AssetClass::Cidr,
+        "ios" | "android" | "hardware" | "iot" => AssetClass::NonWeb,
+        _ => AssetClass::Other,
+    }
 }
 
 fn parse_bugcrowd(raw: &[u8], expected: &str) -> Result<Vec<Item>, PlatformImportError> {
-    let response: BugcrowdScopeResponse =
+    let scope: BugcrowdScope =
         serde_json::from_slice(raw).map_err(|_| PlatformImportError::InvalidPayload)?;
-    if response.data.engagement_id != expected {
+    if scope.engagement_id != expected {
         return Err(PlatformImportError::ProgramMismatch);
     }
-    let engagement = provenance_part(&response.data.engagement_id);
-    let mut items = Vec::new();
-    for group in response.data.target_groups {
-        let group_id = provenance_part(&group.id);
-        for target in group.targets {
-            let class = match target.category.trim().to_ascii_lowercase().as_str() {
-                "website" | "api" => AssetClass::Web,
-                "network" => AssetClass::Cidr,
-                "ios" | "android" | "hardware" | "iot" => AssetClass::NonWeb,
-                _ => AssetClass::Other,
-            };
-            let identifier = target
-                .uri
-                .filter(|uri| !uri.trim().is_empty())
-                .unwrap_or(target.name);
-            items.push(Item {
-                provenance: format!(
-                    "bugcrowd:engagement:{engagement}:group:{group_id}:target:{}",
-                    provenance_part(&target.id)
-                ),
-                source_id: format!("{}/{}", group.id, target.id),
-                placement: if group.in_scope {
-                    Placement::InScope
-                } else {
-                    Placement::OutOfScope
-                },
-                class,
-                target: identifier,
-            });
-        }
-    }
-    Ok(items)
+    let engagement = provenance_part(&scope.engagement_id);
+    let included = scope.in_scope.into_iter().map(|target| Item {
+        provenance: format!(
+            "bugcrowd:engagement:{engagement}:in:{}",
+            provenance_part(&target.id)
+        ),
+        source_id: format!("in:{}", target.id),
+        placement: Placement::InScope,
+        class: bugcrowd_class(&target.kind),
+        target: target.value,
+    });
+    let excluded = scope
+        .out_of_scope
+        .into_iter()
+        .enumerate()
+        .map(|(index, target)| Item {
+            provenance: format!("bugcrowd:engagement:{engagement}:out:{index}"),
+            source_id: format!("out:{}", target.value.trim()),
+            placement: Placement::OutOfScope,
+            class: bugcrowd_class(&target.kind),
+            target: target.value,
+        });
+    Ok(included.chain(excluded).collect())
 }

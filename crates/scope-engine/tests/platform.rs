@@ -203,32 +203,30 @@ fn duplicate_source_ids_never_merge_silently() {
 #[test]
 fn bugcrowd_exclusion_wins_and_unknown_fields_block() {
     let import = import(PlatformKind::Bugcrowd, BUGCROWD);
-    assert_eq!(
-        decide(&import, Action::Http, "www.acme.test"),
-        Decision::Allow
-    );
-    assert_eq!(
-        decide(&import, Action::Http, "status.acme.test"),
-        Decision::Deny
-    );
-    assert_eq!(
-        decide(&import, Action::Http, "https://api.acme.test/v2/users"),
-        Decision::Allow
-    );
-    assert_eq!(import.audit.held_inclusions, 1);
-    assert_eq!(import.audit.non_web_exclusions, 1);
-
-    let text = String::from_utf8(BUGCROWD.to_vec()).unwrap();
-    for (from, to) in [
-        (
-            r#""category": "website" }"#,
-            r#""category": "website", "priority": 1 }"#,
-        ),
-        (r#""in_scope": false,"#, ""),
-        (r#""in_scope": true"#, r#""in_scope": "yes""#),
+    for (target, expected) in [
+        ("www.acme.test", Decision::Allow),
+        ("status.acme.test", Decision::Deny),
+        ("support.acme.test", Decision::Deny),
+        ("https://api.acme.test/v2/users", Decision::Allow),
+        ("198.51.100.9", Decision::Allow),
     ] {
-        let changed = text.replacen(from, to, 1);
-        assert_ne!(changed, text, "{from}");
+        assert_eq!(decide(&import, Action::Http, target), expected, "{target}");
+    }
+    // Display names without a host and mobile apps stay held.
+    assert_eq!(import.audit.held_inclusions, 2);
+    assert_eq!(import.audit.denied_rules, 2);
+    let text = String::from_utf8(import.document.clone()).unwrap();
+    assert!(text.contains("bugcrowd:engagement:acme:out:1"));
+    assert!(!text.contains("Third-party helpdesk") && !text.contains("min_cents"));
+
+    let original = String::from_utf8(BUGCROWD.to_vec()).unwrap();
+    for (from, to) in [
+        (r#""out_of_scope": ["#, r#""excluded": ["#),
+        (r#""id": "t1", "type": "website","#, r#""id": "t1","#),
+        (r#""value": "status.acme.test""#, r#""value": 7"#),
+    ] {
+        let changed = original.replacen(from, to, 1);
+        assert_ne!(changed, original, "{from}");
         assert!(
             matches!(
                 import_platform_payload(changed.as_bytes(), options(PlatformKind::Bugcrowd)),
@@ -237,6 +235,13 @@ fn bugcrowd_exclusion_wins_and_unknown_fields_block() {
             "{to}"
         );
     }
+
+    // Glob exclusions such as `links*.acme.test` cannot be compiled and refuse the import.
+    let glob = original.replace("support.acme.test", "links*.acme.test");
+    assert!(matches!(
+        import_platform_payload(glob.as_bytes(), options(PlatformKind::Bugcrowd)),
+        Err(PlatformImportError::UnresolvedExclusions(_))
+    ));
 }
 
 #[test]
