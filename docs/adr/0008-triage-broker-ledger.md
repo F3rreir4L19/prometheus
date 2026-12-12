@@ -1,6 +1,6 @@
 # ADR 0008 · Broker de triagem e livro-razão de chamadas
 
-**Status** Aceita para o M4. O M4a implementa o contrato, a validação, o cache e o orçamento sem rede. O M4b adiciona os adaptadores de OpenAI, Gemini e OpenRouter.
+**Status** Aceita para o M4. O M4a implementa o contrato, a validação, o cache e o orçamento sem rede. O M4b implementa os adaptadores de OpenAI, Gemini e OpenRouter.
 
 Este ADR detalha o ADR 0004 para a triagem de candidatos.
 
@@ -32,3 +32,19 @@ O orçamento diário por programa limita requisições, tokens e custo em microu
 A chamada ao provedor acontece fora da transação. Ao terminar, a linha `reserved` vira `completed`, `rejected` ou `failed` exatamente uma vez, com o uso real. A contabilização do dia soma reservas abertas pelo valor reservado e chamadas encerradas pelo valor real. Uma falha do provedor (erro HTTP, timeout) não prova que nada foi consumido, então mantém a cobrança reservada. Uma reserva que fica aberta por queda do processo também continua contando contra o orçamento até uma reconciliação explícita. As duas escolhas são conservadoras.
 
 Triggers garantem que uma chamada nasce `reserved` ou `cache_hit`, que só uma reserva pode ser encerrada, uma única vez, com uso e custo preenchidos. O encerramento não pode alterar identidade, chave, candidato, criação, moeda, dia nem os valores reservados. As comparações usam `IS NOT`, porque `<>` contra NULL deixaria um UPDATE anular esses campos. Só chamadas concluídas têm resultado. Cada acerto de cache recebe um ID aleatório gerado pelo SQLite, e acertos repetidos no mesmo segundo não colidem. O livro-razão não aceita exclusão.
+
+## Adaptadores (M4b)
+
+`runner::HttpModelClient` implementa `ModelClient` para os perfis do ADR 0004. Os adaptadores ficam no `runner`, junto dos demais clientes de rede, e o `intel` continua sem rede e sem credenciais. Cada adaptador envia só o prompt e o schema estrito mínimo `provider_schema()`, sem ferramentas. O validador local continua sendo a autoridade sobre a resposta.
+
+| Perfil | Requisição | Resposta | Parada anormal |
+|---|---|---|---|
+| `open_ai` | `POST {endpoint}/responses`, `text.format` `json_schema` estrito, `max_output_tokens`, `store: false`, Bearer | `output[].content[]` do tipo `output_text`; `usage.input_tokens`/`output_tokens` | `status` diferente de `completed`, ou conteúdo `refusal` |
+| `open_router`, `open_ai_compatible` | `POST {endpoint}/chat/completions`, `response_format` `json_schema` estrito, `max_tokens`, Bearer. Na OpenRouter, `provider.require_parameters` | `choices[0].message.content`; `usage.prompt_tokens`/`completion_tokens` | `finish_reason` diferente de `stop`, ou `refusal` |
+| `gemini` | `POST {endpoint}/models/{model}:generateContent`, `systemInstruction`, `generationConfig.responseMimeType` e `responseJsonSchema`, `maxOutputTokens`, `x-goog-api-key` | `candidates[0].content.parts[].text`; `usageMetadata.promptTokenCount`/`candidatesTokenCount` | `finishReason` diferente de `STOP`, ou `promptFeedback.blockReason` |
+
+Uma parada anormal marca a resposta como truncada. O broker a registra como `rejected` (`incomplete`) com o uso consumido, mesmo que o texto seja JSON válido. Sem uso informado, o adaptador contabiliza o pior caso reservado.
+
+O cliente aceita só endpoint HTTPS sem credenciais na URL, query ou fragmento. Em testes aceita também HTTP de loopback numérico. Não segue redirects nem usa proxy ou retentativas. Tem timeout de conexão de 5 s, de leitura de 30 s e total de 60 s, e limita a resposta a 256 KiB. O nome do modelo aceita só caracteres seguros, sem `..`, porque entra no caminho do Gemini. A chave vem da variável de ambiente nomeada no perfil e não aparece em `Debug`, em erros nem no corpo da requisição.
+
+**Pendências de verificação.** Os formatos acima foram conferidos na documentação oficial em 2026-12-12. Não foram confirmados literalmente os nomes `usage.input_tokens` e `output_tokens` da OpenAI, nem o uso de `responseJsonSchema` (em vez de `responseSchema`) no `generateContent` do Gemini. Os testes usam servidores de loopback. Uma chamada real por provedor, com uma chave de teste, deve confirmar o formato antes do uso em produção.

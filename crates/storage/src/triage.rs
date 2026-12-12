@@ -207,6 +207,16 @@ pub async fn triage_candidate(
                 hold: HoldReason::ProviderFailure,
             },
         ),
+        Ok(response) if response.truncated => (
+            "rejected",
+            response.usage,
+            None,
+            TriageOutcome::Held {
+                hold: HoldReason::Rejected {
+                    rejection: Rejection::Incomplete,
+                },
+            },
+        ),
         Ok(response) => match validate_output(&response.output, request) {
             Ok(result) => (
                 "completed",
