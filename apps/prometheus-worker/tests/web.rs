@@ -149,7 +149,7 @@ async fn imports_record_new_and_changed_endpoints_without_secrets() -> Result<()
             .output()?,
     )?;
     assert_eq!(clusters["placed"], 2);
-    assert_eq!(clusters["algorithm_version"], "dom-cluster/1");
+    assert_eq!(clusters["algorithm_version"], "dom-cluster/2");
 
     // Observations are immutable.
     assert!(
