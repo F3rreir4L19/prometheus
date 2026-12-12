@@ -1,6 +1,7 @@
 //! Model configuration, schema, deterministic redaction and offline analytical shapes.
 //! Provider I/O is deferred.
 
+pub mod dom;
 pub mod passive;
 pub mod redact;
 pub mod route;

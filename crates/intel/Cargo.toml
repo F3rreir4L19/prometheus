@@ -11,6 +11,7 @@ workspace = true
 blake3.workspace = true
 domain.workspace = true
 hmac.workspace = true
+html5ever.workspace = true
 schemars.workspace = true
 scope-engine.workspace = true
 serde.workspace = true

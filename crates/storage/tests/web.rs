@@ -40,6 +40,9 @@ fn endpoint(url: &str) -> WebEndpoint {
         status: Some(200),
         content_class: "html".into(),
         body: "hashed".into(),
+        structural_hash: None,
+        simhash: None,
+        dom_algorithm: None,
     }
 }
 

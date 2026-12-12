@@ -1,6 +1,6 @@
 # ADR 0007 · Inteligência web offline
 
-**Status** Aceita para o M3. Formas de rota valem a partir do M3a e o inventário a partir do M3b. As demais seções orientam M3c e M3d.
+**Status** Aceita para o M3. Formas de rota valem a partir do M3a, o inventário a partir do M3b e a similaridade a partir do M3c. A seção final orienta o M3d.
 
 O M3 organiza endpoints, JS e páginas já observados para que a triagem enxergue novidade sem ler duplicatas. Toda análise roda sobre arquivos locais e não abre conexões. Nenhuma saída analítica autoriza destino, amplia escopo ou substitui uma observação.
 
@@ -54,7 +54,16 @@ cargo run -p prometheus-worker -- web-inventory --scope examples/web/web-scope.y
 
 Gere o JSONL com `katana -u <alvo autorizado> -jsonl -o crawl.jsonl` e o HAR pela exportação do navegador ou do Burp. Os arquivos em `examples/web` são sintéticos.
 
+## Similaridade estrutural e clusters reversíveis (M3c)
+
+Corpos HTML recebem, no momento do import, um fingerprint `dom-structure/1` calculado sobre o texto já redigido. O fingerprint é o BLAKE3 da sequência de tags de abertura (nome e nomes de atributos ordenados) e de fechamento. Texto, valores de atributos, comentários e o conteúdo de `script`, `style`, `textarea`, `title` e similares ficam de fora. Assim, dados da página, nonces e strings dentro de scripts não alteram a estrutura. O SimHash `simhash64-shingle4/1` usa shingles de 4 tokens. O limite é de 100 mil tokens por página, e páginas truncadas ficam marcadas. Os dois valores ocupam as colunas `structural_hash` e `simhash` da observação, e a versão fica nos metadados.
+
+**Parser.** O benchmark comparou o tokenizer do `html5ever` 0.40.1 com o `tl` 0.7.8 em casos adversariais e numa página sintética de 2 MiB. O `tl` tratou como estrutura tags dentro de `<script>`, `<textarea>` e CDATA, o que deixaria um script controlar o fingerprint, e contém 52 blocos `unsafe`. O `html5ever` seguiu a especificação em todos os casos e levou cerca de 37 ms por página (contra 27 ms do `tl`). Usamos só o tokenizer do `html5ever`, sem árvore, informando os elementos de texto bruto. O `lol_html` 3 ficou fora: sua API é de reescrita e traz dependências de seletores CSS.
+
+**Clusters `dom-cluster/1`.** Agrupamento por líder com raio de Hamming 3, por programa. A atribuição é incremental: `web-clusters rebuild` posiciona só as observações sem participação viva e nunca reembaralha as existentes. Um cluster novo tem como líder a primeira observação que o fundou. Clusters, participações e decisões são append-only. Uma participação só recebe o instante de remoção, uma vez.
+
+**Reversão.** `web-clusters split` fecha a participação, registra o revisor em `dedup_overrides` e mantém a observação intacta. A reconstrução seguinte respeita a decisão: a observação não volta ao cluster de onde saiu e pode fundar outro. O histórico mostra as duas participações, e cada cluster mantém sua `algorithm_version`. O raio 3 é conservador e será calibrado no M3d.
+
 ## Próximas fatias
 
-- **M3c, similaridade:** fingerprint estrutural de DOM sob regra versionada e SimHash de 64 bits sobre shingles do DOM normalizado. Clusters em `dedup_clusters` e `dedup_memberships` mantêm `algorithm_version` e histórico. Merge e reversão nunca apagam observações. O parser de HTML será escolhido por benchmark nessa fatia.
 - **M3d, avaliação:** corpus sintético rotulado que publica falsos merges e falsos splits por versão de algoritmo e demonstra a reversão.

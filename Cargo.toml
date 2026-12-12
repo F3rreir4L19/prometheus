@@ -25,6 +25,7 @@ axum = { version = "=0.8.4", default-features = false }
 blake3 = { version = "=1.8.2", features = ["pure", "no_avx2", "no_avx512"] }
 clap = { version = "=4.5.40", features = ["derive"] }
 hmac = "=0.12.1"
+html5ever = { version = "=0.40.1", default-features = false }
 idna = "=1.0.3"
 ipnet = "=2.11.0"
 proptest = "=1.7.0"

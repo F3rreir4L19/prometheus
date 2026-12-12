@@ -134,6 +134,23 @@ async fn imports_record_new_and_changed_endpoints_without_secrets() -> Result<()
     .await?;
     assert_eq!(shape, "https://app.acme.test /api/reset/{opaque}");
 
+    // Both HTML pages carry a fingerprint and land in their own DOM clusters.
+    let fingerprinted: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM observations WHERE simhash IS NOT NULL AND length(structural_hash) = 64",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(fingerprinted, 2);
+    let clusters = report(
+        &worker()
+            .args(["web-clusters", "--db"])
+            .arg(&db)
+            .args(["--program", "web-lab", "rebuild"])
+            .output()?,
+    )?;
+    assert_eq!(clusters["placed"], 2);
+    assert_eq!(clusters["algorithm_version"], "dom-cluster/1");
+
     // Observations are immutable.
     assert!(
         sqlx::query("UPDATE observations SET exact_hash = exact_hash")
