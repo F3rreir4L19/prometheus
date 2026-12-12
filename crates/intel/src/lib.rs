@@ -2,7 +2,9 @@
 //! Provider I/O is deferred.
 
 pub mod passive;
+pub mod redact;
 pub mod route;
+pub mod web;
 
 use domain::{AssetId, EvidenceId, ProgramId};
 use hmac::{Hmac, Mac};

@@ -7,6 +7,8 @@ use serde::Serialize;
 use thiserror::Error;
 use url::Url;
 
+use crate::redact::redact_text;
+
 pub const ROUTE_SHAPE_VERSION: &str = "route-shape/1";
 pub const MAX_URL_BYTES: usize = 8 * 1024;
 const MAX_SEGMENTS: usize = 64;
@@ -52,6 +54,14 @@ pub struct RouteShape {
 }
 
 impl RouteShape {
+    pub fn origin(&self) -> &str {
+        &self.origin
+    }
+
+    pub fn query_keys(&self) -> impl Iterator<Item = &str> {
+        self.query_keys.iter().map(String::as_str)
+    }
+
     pub fn algorithm_version(&self) -> &'static str {
         ROUTE_SHAPE_VERSION
     }
@@ -150,7 +160,7 @@ pub fn shape_url(raw: &str) -> Result<RouteShape, RouteError> {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"-_.[]".contains(&b));
         query_keys.insert(if safe {
-            key.into_owned()
+            redact_text(&key)
         } else {
             "{key}".to_owned()
         });
@@ -255,6 +265,7 @@ fn classify_segment(segment: &str) -> Segment {
     if segment.is_empty() || is_semver(segment) {
         return Segment::Literal(segment.to_owned());
     }
+
     let pieces: Vec<&str> = segment.split('.').collect();
     let last = pieces.len() - 1;
     let mut changed = false;
@@ -272,8 +283,11 @@ fn classify_segment(segment: &str) -> Segment {
             }
         })
         .collect();
-    if changed {
-        Segment::Shaped(shaped.join("."))
+    // Literals that `web-body/1` treats as secrets never survive into a template.
+    let joined = shaped.join(".");
+    let redacted = redact_text(&joined);
+    if changed || redacted != joined {
+        Segment::Shaped(redacted)
     } else {
         Segment::Literal(segment.to_owned())
     }

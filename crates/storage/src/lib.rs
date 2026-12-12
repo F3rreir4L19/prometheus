@@ -3,6 +3,7 @@
 mod passive;
 mod passive_admission;
 mod publication;
+mod web;
 
 pub use passive::{
     last_collector_observed_at, record_collector_run, record_passive_run, replay_collector_run,
@@ -13,6 +14,7 @@ pub use passive_admission::{
     admit_passive_collection, defer_passive_provider, finish_passive_dispatch, PassiveRateTime,
 };
 pub use publication::publish_reviewed_scope;
+pub use web::{record_web_run, WebRunAudit, WebRunInput, MAX_WEB_ENDPOINTS};
 
 use std::{
     path::Path,
@@ -63,6 +65,8 @@ pub enum StorageError {
     DeltaLimit,
     #[error("passive provider admission is rate limited")]
     PassiveRateLimited,
+    #[error("web inventory contains a malformed or unauthorized endpoint")]
+    UnauthorizedEndpoint,
     #[error("invalid live collector provenance")]
     InvalidCollector,
     #[error("could not encode or decode storage metadata")]
