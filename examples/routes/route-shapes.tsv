@@ -1,0 +1,32 @@
+# Synthetic route-shape fixture (ADR 0007). Columns: observed URL <TAB> expected template.
+# Identifiers become markers only with syntactic evidence; everything else stays literal.
+https://api.acme.test/v1/users/42	https://api.acme.test /v1/users/{int}
+https://API.Acme.test/v2/users/42/orders	https://api.acme.test /v2/users/{int}/orders
+https://api.acme.test:8443/v1/orders/3fa85f64-5717-4562-b3fc-2c963f66afa6	https://api.acme.test:8443 /v1/orders/{uuid}
+https://api.acme.test:443/v1/orders/3FA85F64-5717-4562-B3FC-2C963F66AFA6	https://api.acme.test /v1/orders/{uuid}
+https://www.acme.test/reports/2026/summary	https://www.acme.test /reports/2026/summary
+https://www.acme.test/reports/2026-12-11	https://www.acme.test /reports/{date}
+https://www.acme.test/reports/20261211	https://www.acme.test /reports/{date}
+https://www.acme.test/reports/20261341	https://www.acme.test /reports/{int}
+https://cdn.acme.test/static/main.3f9a8c1b2d4e5f60.js	https://cdn.acme.test /static/main.{hex}.js
+https://cdn.acme.test/static/app.min.js	https://cdn.acme.test /static/app.min.js
+https://cdn.acme.test/blobs/d41d8cd98f00b204e9800998ecf8427e	https://cdn.acme.test /blobs/{hash}
+https://cdn.acme.test/blobs/da39a3ee5e6b4b0d3255bfef95601890afd80709.png	https://cdn.acme.test /blobs/{hash}.png
+https://cdn.acme.test/blobs/deadbeefdeadbeef	https://cdn.acme.test /blobs/deadbeefdeadbeef
+https://cdn.acme.test/blobs/deadbeef00112233	https://cdn.acme.test /blobs/{hex}
+https://app.acme.test/share/Zk3pQ9xV7mWbT2rLs8YdN4	https://app.acme.test /share/{opaque}
+https://app.acme.test/share/onlylowercaseletters1234	https://app.acme.test /share/onlylowercaseletters1234
+https://app.acme.test/sdk/1.2.3/client.js	https://app.acme.test /sdk/1.2.3/client.js
+https://app.acme.test/sdk/v4.0/client.js	https://app.acme.test /sdk/v4.0/client.js
+https://app.acme.test/page.2.html	https://app.acme.test /page.{int}.html
+https://app.acme.test/search?q=secret&page=3&sort=asc#frag	https://app.acme.test /search?page&q&sort
+https://app.acme.test/search?q=1&q=2	https://app.acme.test /search?q
+https://app.acme.test/	https://app.acme.test /
+https://app.acme.test	https://app.acme.test /
+https://app.acme.test/users/	https://app.acme.test /users/
+http://192.0.2.10:8080/api/items/7	http://192.0.2.10:8080 /api/items/{int}
+https://[2001:db8::1]/api/items/7	https://[2001:db8::1] /api/items/{int}
+https://münchen.acme.test/v1/items/7	https://xn--mnchen-3ya.acme.test /v1/items/{int}
+https://app.acme.test/sdk/1.2.3-rc.1/client.js	https://app.acme.test /sdk/1.2.3-rc.1/client.js
+https://app.acme.test/sdk/2.4.3-rc.2/client.js	https://app.acme.test /sdk/2.4.3-rc.2/client.js
+https://app.acme.test/sdk/v1.2.3+build.5	https://app.acme.test /sdk/v1.2.3+build.5
