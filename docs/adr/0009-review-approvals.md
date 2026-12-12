@@ -20,7 +20,7 @@ Depois, sob `BEGIN IMMEDIATE`, as verificações seguem esta ordem:
 4. o nonce, o hash da operação e o snapshot coincidem;
 5. o snapshot da aprovação ainda é o head publicado do programa e está dentro da validade.
 
-Só então `UPDATE ... WHERE state = 'pending'` grava `consumed`, o revisor e o chat. Duas confirmações concorrentes disputam o lock de escrita, e a segunda encontra a aprovação já consumida.
+O relógio é lido depois de obter o lock de escrita, e não antes, porque a espera pelo lock pode atravessar o vencimento. Só então `UPDATE ... WHERE state = 'pending'` grava `consumed`, o revisor e o chat. Imediatamente antes do commit, o relógio é lido de novo: se a aprovação venceu nesse intervalo, o consumo é desfeito, a aprovação passa a `expired` e a tentativa é registrada como vencida. A emissão também lê o relógio sob o lock. Duas confirmações concorrentes disputam o lock de escrita, e a segunda encontra a aprovação já consumida.
 
 Uma tentativa inválida (chat, revisor, nonce, hash ou snapshot errado) **não** consome nem rejeita a aprovação. Assim, quem não tem as credenciais não consegue bloquear o fluxo de quem tem. Toda tentativa, aceita ou não, vai para `approval_attempts` com o desfecho.
 

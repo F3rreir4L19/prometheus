@@ -98,11 +98,12 @@ fn hex64(text: &str) -> bool {
     text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// Issue a pending approval bound to the program's published head at `now`.
+/// Issue a pending approval bound to the program's published head. The clock is read under the
+/// write lock.
 pub async fn issue_approval(
     pool: &SqlitePool,
     request: IssueApproval<'_>,
-    now: u64,
+    clock: impl Fn() -> Result<u64, StorageError>,
 ) -> Result<ApprovalTicket, StorageError> {
     if !hex64(request.operation_hash)
         || request.ttl_seconds == 0
@@ -111,6 +112,7 @@ pub async fn issue_approval(
         return Err(StorageError::InvalidApproval);
     }
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let now = clock()?;
     let head = load_published_head(&mut tx, request.program_id)
         .await?
         .ok_or(StorageError::InactiveScope)?;
@@ -175,15 +177,17 @@ struct PendingApproval {
     state: String,
 }
 
-/// Consume an approval exactly once. Every attempt, accepted or not, is recorded.
+/// Consume an approval exactly once. Every attempt, accepted or not, is recorded. The clock is
+/// read after the write lock is held and again right before the consumption commits.
 pub async fn consume_approval(
     pool: &SqlitePool,
     confirmation: Confirmation<'_>,
     reviewers: &ReviewerAllowlist,
-    now: u64,
+    clock: impl Fn() -> Result<u64, StorageError>,
 ) -> Result<Result<ConsumedApproval, ConfirmationError>, StorageError> {
-    let now_sql = i64::try_from(now)?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let now = clock()?;
+    let now_sql = i64::try_from(now)?;
     let approval: Option<PendingApproval> = sqlx::query_as(
         "SELECT program_id, review_id, scope_snapshot_id, operation_hash, nonce, expires_at, state
          FROM approvals WHERE id = ?",
@@ -238,6 +242,14 @@ pub async fn consume_approval(
         (_, Err(error)) => Err(error),
         (None, Ok(())) => Err(ConfirmationError::UnknownApproval),
     };
+    if let (Some(approval), Ok(_)) = (&approval, &consumed) {
+        // The approval must still be valid at the moment the consumption commits.
+        let late = clock()?;
+        if i64::try_from(late)? >= approval.expires_at {
+            tx.rollback().await?;
+            return expire_late(pool, &confirmation, late).await;
+        }
+    }
     let outcome = match &consumed {
         Ok(_) => "consumed",
         Err(error) => error.label(),
@@ -255,6 +267,31 @@ pub async fn consume_approval(
     .await?;
     tx.commit().await?;
     Ok(consumed)
+}
+
+/// The clock passed the expiry while the confirmation was being checked: close and record.
+async fn expire_late(
+    pool: &SqlitePool,
+    confirmation: &Confirmation<'_>,
+    late: u64,
+) -> Result<Result<ConsumedApproval, ConfirmationError>, StorageError> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    sqlx::query("UPDATE approvals SET state = 'expired' WHERE id = ? AND state = 'pending'")
+        .bind(confirmation.approval_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO approval_attempts (id, approval_id, attempted_at, outcome, reviewer_id, chat_id)
+         VALUES ('attempt-' || lower(hex(randomblob(16))), ?, ?, 'expired', ?, ?)",
+    )
+    .bind(confirmation.approval_id)
+    .bind(i64::try_from(late)?)
+    .bind(confirmation.reviewer_id)
+    .bind(confirmation.chat_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Err(ConfirmationError::Expired))
 }
 
 async fn check(

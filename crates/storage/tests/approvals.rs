@@ -85,7 +85,7 @@ async fn issue(pool: &SqlitePool, now: u64) -> anyhow::Result<ApprovalTicket> {
             operation_hash: OPERATION,
             ttl_seconds: 300,
         },
-        now,
+        || Ok(now),
     )
     .await?)
 }
@@ -106,7 +106,7 @@ async fn attempt(
     confirmation: Confirmation<'_>,
     now: u64,
 ) -> anyhow::Result<Result<storage::ConsumedApproval, ConfirmationError>> {
-    Ok(consume_approval(pool, confirmation, &reviewers(), now).await?)
+    Ok(consume_approval(pool, confirmation, &reviewers(), || Ok(now)).await?)
 }
 
 #[tokio::test]
@@ -247,7 +247,7 @@ async fn approvals_never_outlive_their_revision() -> anyhow::Result<()> {
                 operation_hash: OPERATION,
                 ttl_seconds: 60
             },
-            100
+            || Ok(100)
         )
         .await,
         Err(StorageError::InactiveScope)
@@ -279,7 +279,7 @@ async fn approvals_never_outlive_their_revision() -> anyhow::Result<()> {
         },
     ] {
         assert!(matches!(
-            issue_approval(&pool, bad, 50).await,
+            issue_approval(&pool, bad, || Ok(50)).await,
             Err(StorageError::InvalidApproval)
         ));
     }
@@ -297,8 +297,8 @@ async fn concurrent_confirmations_consume_exactly_once() -> anyhow::Result<()> {
         let b = open_local(&dir.path().join("review.sqlite")).await?;
         let reviewers = reviewers();
         let (left, right) = tokio::join!(
-            consume_approval(&a, confirm(&ticket), &reviewers, 20 + round),
-            consume_approval(&b, confirm(&ticket), &reviewers, 20 + round)
+            consume_approval(&a, confirm(&ticket), &reviewers, || Ok(20 + round)),
+            consume_approval(&b, confirm(&ticket), &reviewers, || Ok(20 + round))
         );
         let outcomes = [left?, right?];
         assert_eq!(
@@ -341,5 +341,34 @@ async fn approval_history_cannot_be_rewritten() -> anyhow::Result<()> {
     ] {
         assert!(sqlx::query(statement).execute(&pool).await.is_err(), "{statement}");
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn expiry_is_checked_again_right_before_consumption_commits() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let pool = setup(&dir).await?;
+    let ticket = issue(&pool, 10).await?;
+    // The first reading is in time; by the second (just before commit) the approval expired,
+    // as if another writer had held the lock past the deadline.
+    let readings = std::cell::Cell::new(0);
+    let clock = || {
+        readings.set(readings.get() + 1);
+        Ok(if readings.get() == 1 { 309 } else { 310 })
+    };
+    assert_eq!(
+        consume_approval(&pool, confirm(&ticket), &reviewers(), clock).await?,
+        Err(ConfirmationError::Expired)
+    );
+    let (state, consumed_at): (String, Option<i64>) =
+        sqlx::query_as("SELECT state, consumed_at FROM approvals")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!((state.as_str(), consumed_at), ("expired", None));
+    let outcomes: Vec<String> =
+        sqlx::query_scalar("SELECT outcome FROM approval_attempts ORDER BY attempted_at")
+            .fetch_all(&pool)
+            .await?;
+    assert_eq!(outcomes, ["expired"]);
     Ok(())
 }

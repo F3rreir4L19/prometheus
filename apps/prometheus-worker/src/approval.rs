@@ -109,7 +109,7 @@ pub async fn run(args: ApprovalArgs) -> Result<()> {
                     operation_hash: &operation_hash,
                     ttl_seconds,
                 },
-                now,
+                unix_time_seconds,
             )
             .await?;
             println!("{}", serde_json::to_string(&ticket)?);
@@ -148,7 +148,7 @@ pub async fn run(args: ApprovalArgs) -> Result<()> {
                     chat_id: confirmation.chat_id,
                 },
                 &reviewers,
-                now,
+                unix_time_seconds,
             )
             .await?;
             match result {
