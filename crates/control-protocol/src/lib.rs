@@ -30,6 +30,8 @@ pub enum ControlEvent {
     Heartbeat(Heartbeat),
     ReviewRequested(ApprovalPayload),
     PassiveRunSummary(PassiveRunSummary),
+    /// From the control plane to the worker: a reviewer pressed "approve" for one approval.
+    ReviewConfirmed(ReviewConfirmation),
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -63,6 +65,18 @@ pub struct ApprovalPayload {
     pub operation_hash: String,
     pub issued_at: u64,
     pub ttl_seconds: u32,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewConfirmation {
+    pub approval_id: ApprovalId,
+    pub scope_snapshot_id: ScopeSnapshotId,
+    pub nonce: String,
+    pub operation_hash: String,
+    pub reviewer_id: String,
+    pub chat_id: i64,
+    pub issued_at: u64,
 }
 
 #[derive(Debug, Error)]

@@ -11,6 +11,7 @@ use domain::{Action, Decision};
 use scope_engine::{ScopeEngine, Verdict};
 use serde::Serialize;
 
+mod approval;
 mod control;
 mod passive;
 
@@ -41,6 +42,8 @@ enum Command {
     },
     /// Synchronize a local or passive provider inventory and calculate deltas.
     PassiveSync(passive::SyncArgs),
+    /// Issue review approvals and apply signed confirmations from the control plane.
+    Approval(approval::ApprovalArgs),
     /// Send periodic signed heartbeats to the control plane.
     Heartbeat(control::HeartbeatArgs),
 }
@@ -98,6 +101,7 @@ async fn main() -> Result<()> {
         } => shadow(&scope, &targets, action.into()),
         Command::PublishScope { scope, db } => passive::publish_scope(&scope, &db).await,
         Command::PassiveSync(args) => passive::sync(args).await,
+        Command::Approval(args) => approval::run(args).await,
         Command::Heartbeat(args) => control::heartbeat(args).await,
     }
 }

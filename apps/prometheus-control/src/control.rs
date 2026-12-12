@@ -152,7 +152,10 @@ impl ControlPlane {
                 }
                 (&event.worker_id, event.issued_at, event.sequence)
             }
-            ControlEvent::ReviewRequested(_) => return StatusCode::FORBIDDEN,
+            // Review traffic never enters through the worker event route.
+            ControlEvent::ReviewRequested(_) | ControlEvent::ReviewConfirmed(_) => {
+                return StatusCode::FORBIDDEN
+            }
         };
         if worker_id != &state.worker_id {
             return StatusCode::FORBIDDEN;
@@ -186,7 +189,9 @@ impl ControlPlane {
             ControlEvent::PassiveRunSummary(event) => {
                 return self.receive_summary(&mut status, event, order, instant);
             }
-            ControlEvent::ReviewRequested(_) => return StatusCode::FORBIDDEN,
+            ControlEvent::ReviewRequested(_) | ControlEvent::ReviewConfirmed(_) => {
+                return StatusCode::FORBIDDEN
+            }
         }
         StatusCode::NO_CONTENT
     }

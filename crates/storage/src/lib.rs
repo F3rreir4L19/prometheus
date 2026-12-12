@@ -1,9 +1,14 @@
 //! SQLite metadata and append-only audit. Database files must be on a local filesystem.
 
+mod approvals;
 mod passive;
 mod passive_admission;
 mod publication;
 
+pub use approvals::{
+    consume_approval, issue_approval, ApprovalTicket, Confirmation, ConfirmationError,
+    ConsumedApproval, IssueApproval, ReviewerAllowlist, MAX_APPROVAL_TTL_SECONDS,
+};
 pub use passive::{
     last_collector_observed_at, record_collector_run, record_passive_run, replay_collector_run,
     LiveRunAudit, LiveRunProvenance, LiveRunReplay, LiveTool, PassiveRunInput, PassiveRunResult,
@@ -63,6 +68,8 @@ pub enum StorageError {
     DeltaLimit,
     #[error("passive provider admission is rate limited")]
     PassiveRateLimited,
+    #[error("approval request is invalid or its review does not exist")]
+    InvalidApproval,
     #[error("invalid live collector provenance")]
     InvalidCollector,
     #[error("could not encode or decode storage metadata")]
