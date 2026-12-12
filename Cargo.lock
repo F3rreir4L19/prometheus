@@ -1260,14 +1260,17 @@ dependencies = [
 name = "intel"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "domain",
  "hmac",
+ "proptest",
  "schemars 1.0.4",
  "scope-engine",
  "serde",
  "serde_json",
  "sha2",
  "thiserror",
+ "url",
 ]
 
 [[package]]
