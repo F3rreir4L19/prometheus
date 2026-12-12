@@ -1,6 +1,6 @@
 # ADR 0009 · Aprovações de revisão consumidas uma vez
 
-**Status** Aceita para o M5. O M5a implementa o livro de aprovações no worker e a confirmação assinada. O M5b liga o Telegram e o transporte do controle até o worker.
+**Status** Aceita e implementada no M5: livro de aprovações e confirmação assinada (M5a), Telegram e transporte entre controle e worker (M5b).
 
 A RFC define que uma confirmação humana exige identidade do revisor, chat, TTL, nonce, hash da operação, snapshot vigente e consumo atômico no Data Plane. Uma aprovação nunca amplia o escopo: ela autoriza somente a operação identificada pelo hash, na revisão de escopo em que foi emitida.
 
@@ -27,3 +27,16 @@ Uma tentativa inválida (chat, revisor, nonce, hash ou snapshot errado) **não**
 ## Banco (migração 0008)
 
 Uma aprovação nasce `pending`, sem dados de consumo. Ela sai de `pending` uma única vez, para `consumed`, `expired` ou `rejected`, sem alterar identidade, programa, revisão, snapshot, hash, nonce ou horários. As comparações usam `IS NOT`, porque um UPDATE que anulasse esses campos passaria por `<>`. `consumed` exige revisor e chat. Aprovações e tentativas não aceitam exclusão, e tentativas não aceitam alteração.
+
+## Fluxo com o Telegram (M5b)
+
+1. `approval issue --control-url` emite a aprovação e a anuncia ao controle num `review_requested` assinado com a chave do worker.
+2. O controle aceita o anúncio só se a revisão estiver configurada, se ele tiver sido emitido depois que o controle iniciou e se chegar dentro do TTL do canal de eventos. Ele guarda a aprovação em memória, no máximo 64 pendentes, com descarte das vencidas, e recusa um anúncio repetido.
+3. O Telegram recebe uma mensagem com um botão **Aprovar**. O `callback_data` é `approve:` mais 32 caracteres hex: o SHA-256 da chave de revisão, do ID da aprovação e do nonce. Quem não tem a chave não consegue adivinhá-lo, ele não revela o nonce e cabe no limite de 64 bytes. A mensagem mostra só os 12 primeiros caracteres do ID da aprovação e do hash da operação, e o tempo restante.
+4. No clique, o controle exige que o usuário do Telegram esteja na allowlist (`PROMETHEUS_REVIEWERS`, com entradas `id:usuário_telegram:chat`) e que o chat da mensagem seja o chat dele e o chat de notificações. Então assina um `review_confirmed` com a chave de revisão e o entrega ao worker.
+5. `serve-review`, que escuta só em loopback e fica atrás do proxy restrito da tailnet, aplica a mesma validação de `approval confirm`. Ele responde 200 ao consumir, 409 com o motivo quando recusa e 401 para assinatura inválida, com corpo limitado a 16 KiB.
+6. O controle responde ao clique com "Aprovado", "Recusado: motivo" ou "Worker indisponível". Uma resposta final remove a aprovação da memória. Uma falha de transporte a mantém pendente, para nova tentativa dentro do TTL.
+
+O controle verifica revisor e chat como defesa em profundidade, mas a autoridade é do worker, que repete todas as verificações e é o único que consome. O nonce existe só no worker, na memória do controle e dentro do envelope assinado entre os dois. Ele nunca vai para o Telegram nem para logs.
+
+O controle ativa a revisão só quando `PROMETHEUS_REVIEW_KEY_ID`, `PROMETHEUS_REVIEW_KEY`, `PROMETHEUS_REVIEWERS` e `PROMETHEUS_WORKER_REVIEW_URL` estão todos definidos, e exige o Telegram configurado. Uma configuração parcial é erro de inicialização. A URL do worker precisa ser HTTPS, ou HTTP de loopback numérico.

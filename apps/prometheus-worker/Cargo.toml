@@ -9,6 +9,7 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
+axum = { workspace = true, features = ["http1", "json", "tokio"] }
 clap.workspace = true
 control-protocol = { path = "../../crates/control-protocol" }
 domain.workspace = true
@@ -21,7 +22,7 @@ serde_json.workspace = true
 serde_yaml.workspace = true
 sqlx.workspace = true
 storage = { path = "../../crates/storage" }
-tokio = { workspace = true, features = ["time"] }
+tokio = { workspace = true, features = ["net", "time"] }
 url.workspace = true
 
 [target.'cfg(unix)'.dependencies]
@@ -31,4 +32,4 @@ rustix = { version = "=1.1.6", features = ["fs", "time"] }
 axum = { workspace = true, features = ["http1", "json", "tokio"] }
 sha2.workspace = true
 tempfile = "=3.27.0"
-tokio = { workspace = true, features = ["net", "process"] }
+tokio = { workspace = true, features = ["net", "process", "rt-multi-thread"] }

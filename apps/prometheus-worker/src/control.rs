@@ -6,8 +6,8 @@ use std::{
 use anyhow::{anyhow, ensure, Result};
 use clap::Args;
 use control_protocol::{
-    valid_identifier, ControlEvent, PassiveRunSummary, SignedEnvelope, WorkerHeartbeat,
-    MIN_KEY_BYTES,
+    valid_identifier, ApprovalPayload, ControlEvent, PassiveRunSummary, SignedEnvelope,
+    WorkerHeartbeat, MIN_KEY_BYTES,
 };
 use domain::{CollectionCompleteness, DeltaCounts, ScopeSnapshotId, ToolRunId};
 use reqwest::{Client, StatusCode, Url};
@@ -97,6 +97,11 @@ impl ControlSender {
             deltas,
         }))
         .await
+    }
+
+    /// Announce a pending approval. The control plane keeps its nonce in memory only.
+    pub async fn review_requested(&self, approval: ApprovalPayload) -> Result<()> {
+        self.post(ControlEvent::ReviewRequested(approval)).await
     }
 
     async fn post(&self, event: ControlEvent) -> Result<()> {

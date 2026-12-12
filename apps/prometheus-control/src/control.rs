@@ -16,7 +16,7 @@ use control_protocol::{
 use thiserror::Error;
 use tokio::{sync::mpsc, time::Instant};
 
-use crate::{health_router, Notice, NoticeReceivers};
+use crate::{health_router, review::ReviewDesk, Notice, NoticeReceivers};
 
 const MAX_EVENT_BYTES: usize = 4096;
 const SUMMARY_CAPACITY: usize = 32;
@@ -48,6 +48,7 @@ struct ControlState {
     status: Mutex<WorkerStatus>,
     summaries: mpsc::Sender<Notice>,
     watchdog_notices: mpsc::Sender<Notice>,
+    reviews: Option<Arc<ReviewDesk>>,
 }
 
 struct WorkerStatus {
@@ -63,6 +64,7 @@ impl ControlPlane {
         key_id: String,
         key: Vec<u8>,
         ttl_secs: u64,
+        reviews: Option<Arc<ReviewDesk>>,
     ) -> Result<(Self, NoticeReceivers), ControlSettingsError> {
         Self::at(
             worker_id,
@@ -71,6 +73,7 @@ impl ControlPlane {
             ttl_secs,
             unix_now()?,
             Instant::now(),
+            reviews,
         )
     }
 
@@ -81,6 +84,7 @@ impl ControlPlane {
         ttl_secs: u64,
         started_at: u64,
         started_instant: Instant,
+        reviews: Option<Arc<ReviewDesk>>,
     ) -> Result<(Self, NoticeReceivers), ControlSettingsError> {
         if !valid_identifier(&worker_id) || !valid_identifier(&key_id) {
             return Err(ControlSettingsError::Identity);
@@ -109,6 +113,7 @@ impl ControlPlane {
                 status: Mutex::new(status),
                 summaries,
                 watchdog_notices,
+                reviews,
             })),
             NoticeReceivers {
                 summaries: summary_receiver,
@@ -141,6 +146,9 @@ impl ControlPlane {
         let state = &self.0;
         if envelope.key_id != state.key_id || envelope.verify(&state.key).is_err() {
             return StatusCode::UNAUTHORIZED;
+        }
+        if let ControlEvent::ReviewRequested(payload) = envelope.payload {
+            return self.receive_review(payload, now);
         }
         let (worker_id, issued_at, sequence) = match &envelope.payload {
             ControlEvent::Heartbeat(event) => (&event.worker_id, event.issued_at, event.sequence),
@@ -194,6 +202,28 @@ impl ControlPlane {
             }
         }
         StatusCode::NO_CONTENT
+    }
+
+    /// An approval announced by the worker. Delivery must be fresh; the worker repeats every
+    /// check when the confirmation comes back.
+    fn receive_review(&self, payload: control_protocol::ApprovalPayload, now: u64) -> StatusCode {
+        let state = &self.0;
+        let Some(reviews) = &state.reviews else {
+            return StatusCode::FORBIDDEN;
+        };
+        if payload.issued_at <= state.started_at
+            || now
+                .checked_sub(payload.issued_at)
+                .is_none_or(|age| age >= state.ttl_secs)
+        {
+            return StatusCode::CONFLICT;
+        }
+        match reviews.register(payload, now) {
+            Ok(()) => StatusCode::NO_CONTENT,
+            Err(crate::review::RegisterError::Invalid) => StatusCode::BAD_REQUEST,
+            Err(crate::review::RegisterError::Full) => StatusCode::SERVICE_UNAVAILABLE,
+            Err(_) => StatusCode::CONFLICT,
+        }
     }
 
     fn receive_summary(
@@ -298,6 +328,7 @@ mod tests {
             TTL,
             at,
             instant,
+            None,
         )?)
     }
 
@@ -507,6 +538,72 @@ mod tests {
             plane.receive_at(pending, 110, after(10)),
             StatusCode::NO_CONTENT
         );
+        Ok(())
+    }
+
+    #[test]
+    fn review_requests_need_a_desk_fresh_delivery_and_no_repeat() -> Result<()> {
+        let instant = Instant::now();
+        let announce = |approval: &str, issued_at: u64| {
+            sign(ControlEvent::ReviewRequested(ApprovalPayload {
+                approval_id: ApprovalId(approval.into()),
+                scope_snapshot_id: ScopeSnapshotId("lab-1".into()),
+                nonce: "1".repeat(64),
+                operation_hash: "a".repeat(64),
+                issued_at,
+                ttl_seconds: 300,
+            }))
+        };
+
+        let (without, _) = plane(100, instant)?;
+        assert_eq!(
+            without.receive_at(announce("ap-1", 101)?, 102, instant),
+            StatusCode::FORBIDDEN
+        );
+
+        let (desk, mut prompts) = ReviewDesk::new(
+            "review-key".into(),
+            vec![7; MIN_KEY_BYTES],
+            vec![("analyst-1".into(), 555, -1001)],
+        )?;
+        let (with, _) = ControlPlane::at(
+            "worker".into(),
+            "key".into(),
+            TEST_KEY.to_vec(),
+            TTL,
+            100,
+            instant,
+            Some(Arc::new(desk)),
+        )?;
+        assert_eq!(
+            with.receive_at(announce("ap-1", 101)?, 102, instant),
+            StatusCode::NO_CONTENT
+        );
+        assert!(prompts.try_recv().is_ok());
+        // The same approval is asked once; stale or pre-start deliveries are refused.
+        assert_eq!(
+            with.receive_at(announce("ap-1", 101)?, 103, instant),
+            StatusCode::CONFLICT
+        );
+        assert_eq!(
+            with.receive_at(announce("ap-2", 101)?, 101 + TTL, instant),
+            StatusCode::CONFLICT
+        );
+        assert_eq!(
+            with.receive_at(announce("ap-3", 100)?, 102, instant),
+            StatusCode::CONFLICT
+        );
+        // Only the worker's key may announce.
+        let forged = SignedEnvelope::sign(
+            "key".into(),
+            announce("ap-4", 101)?.payload,
+            &[8; MIN_KEY_BYTES],
+        )?;
+        assert_eq!(
+            with.receive_at(forged, 102, instant),
+            StatusCode::UNAUTHORIZED
+        );
+        assert!(prompts.try_recv().is_err());
         Ok(())
     }
 }

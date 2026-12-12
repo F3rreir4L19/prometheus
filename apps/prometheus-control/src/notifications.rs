@@ -1,13 +1,18 @@
-use std::{env, future::Future, time::Duration};
+use std::{env, future::Future, sync::Arc, time::Duration};
 
 use anyhow::{anyhow, ensure, Result};
 use domain::{CollectionCompleteness, DeltaCounts};
 use teloxide::{
-    payloads::GetUpdatesSetters,
+    payloads::{AnswerCallbackQuerySetters, GetUpdatesSetters, SendMessageSetters},
     prelude::{Bot, Requester},
     requests::Request,
-    types::{AllowedUpdate, ChatId},
+    types::{
+        AllowedUpdate, CallbackQuery, ChatId, InlineKeyboardButton, InlineKeyboardMarkup,
+        UpdateKind,
+    },
 };
+
+use crate::review::{Delivery, ReviewDesk, ReviewPrompt, WorkerReviewClient};
 use tokio::sync::mpsc;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -61,6 +66,7 @@ impl Transport for LocalTransport {
 pub struct Telegram {
     bot: Bot,
     chat_id: ChatId,
+    reviews: Option<(Arc<ReviewDesk>, WorkerReviewClient)>,
 }
 
 impl Telegram {
@@ -95,7 +101,58 @@ impl Telegram {
         Ok(Some(Self {
             bot: Bot::with_client(token, client),
             chat_id: ChatId(chat_id),
+            reviews: None,
         }))
+    }
+
+    /// Enable review buttons: clicks become signed confirmations delivered to the worker.
+    pub fn with_reviews(mut self, desk: Arc<ReviewDesk>, worker: WorkerReviewClient) -> Self {
+        self.reviews = Some((desk, worker));
+        self
+    }
+
+    async fn send_prompt(&self, prompt: &ReviewPrompt) -> bool {
+        let keyboard = InlineKeyboardMarkup::new([[InlineKeyboardButton::callback(
+            "Aprovar",
+            prompt.callback_data.clone(),
+        )]]);
+        let request = self
+            .bot
+            .send_message(self.chat_id, prompt.render(unix_now()))
+            .reply_markup(keyboard);
+        matches!(
+            tokio::time::timeout(Duration::from_secs(5), request.send()).await,
+            Ok(Ok(_))
+        )
+    }
+
+    async fn handle_callback(&self, query: CallbackQuery) {
+        let answer = match (&self.reviews, query.data.as_deref(), query.message.as_ref()) {
+            (Some((desk, worker)), Some(data), Some(message))
+                if message.chat().id == self.chat_id =>
+            {
+                let user = i64::try_from(query.from.id.0).unwrap_or(0);
+                match desk.confirm(data, user, message.chat().id.0, unix_now()) {
+                    Ok(envelope) => {
+                        let delivery = worker.deliver(&envelope).await;
+                        if delivery.is_final() {
+                            desk.settle(data);
+                        }
+                        match delivery {
+                            Delivery::Consumed => "Aprovado".to_owned(),
+                            Delivery::Refused(reason) => format!("Recusado: {reason}"),
+                            Delivery::Unavailable => {
+                                "Worker indisponível; tente de novo".to_owned()
+                            }
+                        }
+                    }
+                    Err(error) => format!("Recusado: {error:?}"),
+                }
+            }
+            _ => "Recusado".to_owned(),
+        };
+        let request = self.bot.answer_callback_query(query.id).text(answer);
+        let _ = tokio::time::timeout(Duration::from_secs(5), request.send()).await;
     }
 
     pub async fn poll(&self) {
@@ -108,11 +165,17 @@ impl Telegram {
                 .offset(offset)
                 .limit(16)
                 .timeout(30)
-                .allowed_updates([AllowedUpdate::Message])
+                .allowed_updates([AllowedUpdate::Message, AllowedUpdate::CallbackQuery])
                 .await;
             match result {
                 Ok(updates) => {
                     failures = 0;
+                    // Messages are acknowledged and ignored. Only review button presses act.
+                    for update in &updates {
+                        if let UpdateKind::CallbackQuery(query) = &update.kind {
+                            self.handle_callback(query.clone()).await;
+                        }
+                    }
                     // Acknowledge messages without processing their content or taking an action.
                     if let Some(last) = updates.iter().map(|update| update.id).max() {
                         let Some(next_offset) = i32::try_from(last.0)
@@ -161,6 +224,31 @@ fn valid_token(token: &str) -> bool {
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
         })
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
+}
+
+/// Ask for each announced approval. Without Telegram the request is only logged.
+pub async fn drain_review_prompts(
+    mut prompts: mpsc::Receiver<ReviewPrompt>,
+    telegram: Option<&Telegram>,
+) {
+    while let Some(prompt) = prompts.recv().await {
+        let sent = match telegram {
+            Some(telegram) => telegram.send_prompt(&prompt).await,
+            None => false,
+        };
+        if !sent {
+            eprintln!(
+                "review pending without Telegram delivery: {}",
+                prompt.approval_id
+            );
+        }
+    }
 }
 
 pub async fn drain_notifications(receivers: NoticeReceivers, telegram: Option<&Telegram>) {
