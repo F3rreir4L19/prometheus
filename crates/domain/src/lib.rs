@@ -162,6 +162,8 @@ pub struct WebEndpoint {
     pub structural_hash: Option<String>,
     pub simhash: Option<u64>,
     pub dom_algorithm: Option<String>,
+    /// The page exceeded the token limit: the fingerprint covers a prefix and is not clustered.
+    pub dom_truncated: Option<bool>,
 }
 
 impl WebEndpoint {

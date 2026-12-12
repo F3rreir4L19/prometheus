@@ -63,7 +63,7 @@ pub async fn record_web_run(
         digest.as_str(),
         collector,
         input.observed_at,
-        input.endpoints,
+        replay_view(input.endpoints)?,
         input.audit,
     ))?)
     .to_hex();
@@ -169,6 +169,32 @@ fn valid_endpoint(endpoint: &WebEndpoint) -> bool {
         && endpoint.structural_hash.as_deref().is_none_or(lower_hex64)
         && endpoint.structural_hash.is_some() == endpoint.dom_algorithm.is_some()
         && (endpoint.simhash.is_none() || endpoint.structural_hash.is_some())
+        && endpoint.dom_truncated.is_some() == endpoint.dom_algorithm.is_some()
+        && !(endpoint.dom_truncated == Some(true) && endpoint.simhash.is_some())
+}
+
+/// Fields that derive from the hashed content under a versioned algorithm stay out of the replay
+/// digest, so runs recorded before they existed remain replayable.
+const DERIVED_FIELDS: [&str; 4] = [
+    "structural_hash",
+    "simhash",
+    "dom_algorithm",
+    "dom_truncated",
+];
+
+fn replay_view(endpoints: &[WebEndpoint]) -> Result<serde_json::Value, StorageError> {
+    let mut view = serde_json::to_value(endpoints)?;
+    if let Some(items) = view.as_array_mut() {
+        for item in items
+            .iter_mut()
+            .filter_map(serde_json::Value::as_object_mut)
+        {
+            for field in DERIVED_FIELDS {
+                item.remove(field);
+            }
+        }
+    }
+    Ok(view)
 }
 
 fn lower_hex64(text: &str) -> bool {
@@ -423,6 +449,7 @@ impl WebWrite<'_> {
             "route_algorithm": endpoint.route_algorithm,
             "redaction_profile": endpoint.redaction_profile,
             "dom_algorithm": endpoint.dom_algorithm,
+            "dom_truncated": endpoint.dom_truncated,
         });
         sqlx::query(
             "INSERT INTO observations (

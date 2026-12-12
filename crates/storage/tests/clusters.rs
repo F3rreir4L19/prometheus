@@ -29,6 +29,7 @@ fn endpoint(path: &str, simhash: u64) -> WebEndpoint {
         structural_hash: Some(format!("{simhash:064x}")),
         simhash: Some(simhash),
         dom_algorithm: Some("dom-structure/1".into()),
+        dom_truncated: Some(false),
     }
 }
 

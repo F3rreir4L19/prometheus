@@ -388,8 +388,13 @@ fn normalize(
             content_class: class.to_owned(),
             body: body_state.to_owned(),
             structural_hash: dom.as_ref().map(|dom| dom.structural_hash.clone()),
-            simhash: dom.as_ref().and_then(|dom| dom.simhash),
+            // A prefix-only fingerprint is kept for reference but never clustered.
+            simhash: dom
+                .as_ref()
+                .filter(|dom| !dom.truncated)
+                .and_then(|dom| dom.simhash),
             dom_algorithm: dom.as_ref().map(|_| DOM_STRUCTURE_VERSION.to_owned()),
+            dom_truncated: dom.as_ref().map(|dom| dom.truncated),
         };
         match body_state {
             "hashed" => counts.bodies_hashed += 1,
