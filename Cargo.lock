@@ -1260,6 +1260,7 @@ dependencies = [
 name = "intel"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "domain",
  "hmac",
  "schemars 1.0.4",
@@ -2675,6 +2676,7 @@ dependencies = [
  "anyhow",
  "blake3",
  "domain",
+ "intel",
  "scope-engine",
  "serde",
  "serde_json",

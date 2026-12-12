@@ -3,6 +3,7 @@
 mod passive;
 mod passive_admission;
 mod publication;
+mod triage;
 
 pub use passive::{
     last_collector_observed_at, record_collector_run, record_passive_run, replay_collector_run,
@@ -13,6 +14,7 @@ pub use passive_admission::{
     admit_passive_collection, defer_passive_provider, finish_passive_dispatch, PassiveRateTime,
 };
 pub use publication::publish_reviewed_scope;
+pub use triage::{triage_candidate, HoldReason, TriageConfig, TriageOutcome};
 
 use std::{
     path::Path,
