@@ -18,9 +18,12 @@ BEGIN SELECT RAISE(ABORT, 'a model call starts reserved or as a cache hit'); END
 CREATE TRIGGER llm_calls_finish_once BEFORE UPDATE ON llm_calls
 WHEN OLD.status <> 'reserved'
     OR NEW.status NOT IN ('completed', 'rejected', 'failed')
-    OR NEW.id <> OLD.id OR NEW.program_id <> OLD.program_id OR NEW.cache_key <> OLD.cache_key
-    OR NEW.day <> OLD.day OR NEW.reserved_tokens <> OLD.reserved_tokens
-    OR NEW.reserved_cost_microunits <> OLD.reserved_cost_microunits
+    OR NEW.id IS NOT OLD.id OR NEW.program_id IS NOT OLD.program_id
+    OR NEW.cache_key IS NOT OLD.cache_key OR NEW.candidate_id IS NOT OLD.candidate_id
+    OR NEW.created_at IS NOT OLD.created_at OR NEW.currency IS NOT OLD.currency
+    OR NEW.day IS NOT OLD.day OR NEW.reserved_tokens IS NOT OLD.reserved_tokens
+    OR NEW.reserved_cost_microunits IS NOT OLD.reserved_cost_microunits
+    OR NEW.input_tokens IS NULL OR NEW.output_tokens IS NULL OR NEW.cost_microunits IS NULL
     OR (NEW.status = 'completed') <> (NEW.result_json IS NOT NULL)
 BEGIN SELECT RAISE(ABORT, 'a reserved model call is finished exactly once'); END;
 

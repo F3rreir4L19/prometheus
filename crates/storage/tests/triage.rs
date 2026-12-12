@@ -263,13 +263,17 @@ async fn adversarial_answers_are_held_and_never_cached() -> anyhow::Result<()> {
     );
     let rows = ledger(&pool).await?;
     assert_eq!(
-        rows,
-        [
-            ("rejected".to_owned(), 380),
-            ("rejected".to_owned(), 380),
-            ("failed".to_owned(), 0)
-        ]
+        rows[..2],
+        [("rejected".to_owned(), 380), ("rejected".to_owned(), 380)]
     );
+    // A provider failure keeps the whole reserved charge: usage is unknown, not zero.
+    let (status, cost, reserved): (String, i64, i64) = sqlx::query_as(
+        "SELECT status, cost_microunits, reserved_cost_microunits FROM llm_calls WHERE status = 'failed'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(status, "failed");
+    assert!(cost > 0 && cost == reserved, "{cost} {reserved}");
     let results: i64 =
         sqlx::query_scalar("SELECT count(*) FROM llm_calls WHERE result_json IS NOT NULL")
             .fetch_one(&pool)
@@ -393,6 +397,44 @@ async fn the_ledger_is_append_only() -> anyhow::Result<()> {
     let req = request(&pool, "{}", &["ev-lab-1"]).await?;
     let client = FakeClient::new(vec![Ok(&answer(&req, &["ev-lab-1"], "dismiss"))]);
     run(&pool, &client, &budget, &req).await?;
+    // Repeated hits in the same second each get their own ledger row.
+    for _ in 0..3 {
+        assert!(matches!(
+            run(&pool, &client, &budget, &req).await?,
+            TriageOutcome::Cached { .. }
+        ));
+    }
+    let hits: i64 = sqlx::query_scalar("SELECT count(*) FROM llm_calls WHERE status = 'cache_hit'")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(hits, 3);
+
+    // An open reservation cannot be finished by nulling its accounting fields.
+    sqlx::query(
+        "INSERT INTO llm_calls (id, program_id, provider, model, prompt_version, schema_version, cache_key,
+             status, created_at, candidate_id, day, reserved_tokens, reserved_cost_microunits, currency)
+         VALUES ('open', 'lab', 'p', 'm', 'v', 'v', 'k', 'reserved', 1, 'cand-lab', 3, 500, 900, 'USD')",
+    )
+    .execute(&pool)
+    .await?;
+    for statement in [
+        "UPDATE llm_calls SET status = 'failed', day = NULL, reserved_tokens = NULL,
+             reserved_cost_microunits = NULL, input_tokens = 0, output_tokens = 0, cost_microunits = 0
+         WHERE id = 'open'",
+        "UPDATE llm_calls SET status = 'failed', input_tokens = NULL, output_tokens = NULL,
+             cost_microunits = NULL WHERE id = 'open'",
+        "UPDATE llm_calls SET status = 'failed', currency = NULL, input_tokens = 0,
+             output_tokens = 0, cost_microunits = 0 WHERE id = 'open'",
+    ] {
+        assert!(sqlx::query(statement).execute(&pool).await.is_err(), "{statement}");
+    }
+    sqlx::query(
+        "UPDATE llm_calls SET status = 'failed', input_tokens = 0, output_tokens = 0,
+             cost_microunits = 900 WHERE id = 'open'",
+    )
+    .execute(&pool)
+    .await?;
+
     for statement in [
         "UPDATE llm_calls SET cost_microunits = 0",
         "UPDATE llm_calls SET status = 'reserved'",

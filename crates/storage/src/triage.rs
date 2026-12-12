@@ -113,9 +113,8 @@ pub async fn triage_candidate(
                 "INSERT INTO llm_calls (
                      id, program_id, provider, model, prompt_version, schema_version, cache_key,
                      status, created_at, candidate_id, day, input_tokens, output_tokens, cost_microunits, currency
-                 ) VALUES (?, ?, ?, ?, ?, ?, ?, 'cache_hit', ?, ?, ?, 0, 0, 0, ?)",
+                 ) VALUES ('cache-hit-' || lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, 'cache_hit', ?, ?, ?, 0, 0, 0, ?)",
             )
-            .bind(stable_id("llm-cache-hit", &[program, &key, &now.to_string(), &request.candidate_id.0]))
             .bind(program)
             .bind(format!("{:?}", profile.provider))
             .bind(&profile.model)
@@ -196,9 +195,13 @@ pub async fn triage_candidate(
     // The provider call happens outside any transaction.
     let response = client.complete(&prompt).await;
     let (status, usage, result, outcome) = match response {
+        // The provider may have consumed the request before failing: keep the reserved charge.
         Err(_) => (
             "failed",
-            Usage::default(),
+            Usage {
+                input_tokens: estimate_tokens(&prompt),
+                output_tokens: u64::from(profile.max_output_tokens),
+            },
             None,
             TriageOutcome::Held {
                 hold: HoldReason::ProviderFailure,
