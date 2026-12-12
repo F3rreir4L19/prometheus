@@ -27,3 +27,6 @@ https://app.acme.test/users/	https://app.acme.test /users/
 http://192.0.2.10:8080/api/items/7	http://192.0.2.10:8080 /api/items/{int}
 https://[2001:db8::1]/api/items/7	https://[2001:db8::1] /api/items/{int}
 https://münchen.acme.test/v1/items/7	https://xn--mnchen-3ya.acme.test /v1/items/{int}
+https://app.acme.test/sdk/1.2.3-rc.1/client.js	https://app.acme.test /sdk/1.2.3-rc.1/client.js
+https://app.acme.test/sdk/2.4.3-rc.2/client.js	https://app.acme.test /sdk/2.4.3-rc.2/client.js
+https://app.acme.test/sdk/v1.2.3+build.5	https://app.acme.test /sdk/v1.2.3+build.5

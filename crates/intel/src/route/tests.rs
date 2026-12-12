@@ -28,6 +28,8 @@ fn ambiguous_or_unsupported_urls_are_refused() {
         ("https://acme.test/a/./b", RouteError::AmbiguousPath),
         ("https://acme.test/a%2fb", RouteError::AmbiguousPath),
         ("https://acme.test/a\\b", RouteError::AmbiguousPath),
+        ("https://acme.test\\a\\..\\admin", RouteError::AmbiguousPath),
+        ("https://acme.test\\admin", RouteError::AmbiguousPath),
         ("https://acme.test/a b", RouteError::AmbiguousPath),
         ("https://acme.test/{int}", RouteError::AmbiguousPath),
         ("ftp://acme.test/file", RouteError::UnsupportedScheme),
@@ -40,6 +42,20 @@ fn ambiguous_or_unsupported_urls_are_refused() {
     assert_eq!(shape_url(&long), Err(RouteError::TooLong));
     let deep = format!("https://acme.test{}", "/a".repeat(MAX_SEGMENTS + 1));
     assert_eq!(shape_url(&deep), Err(RouteError::TooManySegments));
+
+    let keys = |n: usize| {
+        (0..n)
+            .map(|i| format!("k{i}=1"))
+            .collect::<Vec<_>>()
+            .join("&")
+    };
+    assert!(shape_url(&format!("https://acme.test/s?{}", keys(MAX_QUERY_KEYS))).is_ok());
+    assert_eq!(
+        shape_url(&format!("https://acme.test/s?{}", keys(MAX_QUERY_KEYS + 1))),
+        Err(RouteError::TooManyQueryKeys)
+    );
+    // Repeated names count once.
+    assert!(shape_url(&format!("https://acme.test/s?{}", "a=1&".repeat(200))).is_ok());
 }
 
 #[test]

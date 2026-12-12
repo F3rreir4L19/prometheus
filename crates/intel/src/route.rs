@@ -26,6 +26,8 @@ pub enum RouteError {
     AmbiguousPath,
     #[error("path has too many segments")]
     TooManySegments,
+    #[error("query has too many distinct parameter names")]
+    TooManyQueryKeys,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -102,6 +104,10 @@ pub fn shape_url(raw: &str) -> Result<RouteShape, RouteError> {
         return Err(RouteError::UnsupportedScheme);
     }
     // Check the path as written, before WHATWG normalization can rewrite it.
+    // A backslash before the first slash would hide the path from the checks below.
+    if raw.contains('\\') {
+        return Err(RouteError::AmbiguousPath);
+    }
     let rest = rest.split('#').next().unwrap_or_default();
     let raw_path = match rest.find(['/', '?']) {
         Some(start) => rest[start..].split('?').next().unwrap_or_default(),
@@ -138,9 +144,6 @@ pub fn shape_url(raw: &str) -> Result<RouteShape, RouteError> {
 
     let mut query_keys = BTreeSet::new();
     for (key, _) in url.query_pairs() {
-        if query_keys.len() == MAX_QUERY_KEYS {
-            break;
-        }
         let safe = !key.is_empty()
             && key.len() <= 64
             && key
@@ -151,6 +154,10 @@ pub fn shape_url(raw: &str) -> Result<RouteShape, RouteError> {
         } else {
             "{key}".to_owned()
         });
+        // A truncated set would merge routes that differ only in later parameters.
+        if query_keys.len() > MAX_QUERY_KEYS {
+            return Err(RouteError::TooManyQueryKeys);
+        }
     }
 
     Ok(RouteShape {
@@ -338,12 +345,29 @@ fn is_opaque(token: &str) -> bool {
         && token.bytes().any(|b| b.is_ascii_digit())
 }
 
+/// `1.2`, `v1.2.3`, `1.2.3-rc.1` and `1.2.3+build.5` stay literal.
 fn is_semver(token: &str) -> bool {
     let token = token.strip_prefix('v').unwrap_or(token);
-    token.contains('.')
-        && token
+    let (token, build) = match token.split_once('+') {
+        Some((core, build)) => (core, Some(build)),
+        None => (token, None),
+    };
+    let (core, prerelease) = match token.split_once('-') {
+        Some((core, prerelease)) => (core, Some(prerelease)),
+        None => (token, None),
+    };
+    let label = |text: &str| {
+        !text.is_empty()
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+    };
+    core.contains('.')
+        && core
             .split('.')
             .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+        && prerelease.is_none_or(label)
+        && build.is_none_or(label)
 }
 
 fn is_extension(token: &str) -> bool {

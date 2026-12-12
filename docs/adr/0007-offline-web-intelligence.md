@@ -20,7 +20,7 @@ A substituição é conservadora. Na dúvida, o segmento fica literal: um falso 
 | `{opaque}` | 20 caracteres ou mais do alfabeto base64url, com maiúscula, minúscula e dígito |
 | `{slug}` | Somente por coorte: na mesma posição, com o mesmo prefixo, pelo menos 8 valores distintos, todos minúsculos com hífen |
 
-Ficam literais: versões como `v1` e `v2`, anos, versões semânticas como `1.2.3`, extensões de arquivo e qualquer segmento que não atenda à evidência da tabela. Um segmento com extensão é classificado pelo radical, e a extensão permanece. Caminhos com dot segments, barras duplicadas, escapes percentuais ou caracteres fora do conjunto seguro não recebem forma. Eles são contados como recusados.
+Ficam literais: versões como `v1` e `v2`, anos, versões semânticas como `1.2.3`, `1.2.3-rc.1` e `1.2.3+build.5`, extensões de arquivo e qualquer segmento que não atenda à evidência da tabela. Um segmento com extensão é classificado pelo radical, e a extensão permanece. URLs com barra invertida em qualquer posição, caminhos com dot segments, barras duplicadas, escapes percentuais ou caracteres fora do conjunto seguro, e queries com mais de 64 nomes distintos não recebem forma. Truncar o conjunto de nomes fundiria rotas diferentes. Eles são contados como recusados.
 
 O template separa a origem do caminho com um espaço, como em `https://api.acme.test /v1/users/{int}?page`. O Scope Engine rejeita espaço em qualquer alvo, então uma forma analítica avaliada como alvo resulta em `UNKNOWN`, mesmo sem marcadores. Chaves no caminho não bastariam: um template sem marcadores continuaria sendo uma URL válida. Associações entre URL e forma referenciam a observação original, e uma mudança de regra gera uma nova `algorithm_version` sem reescrever formas antigas.
 
