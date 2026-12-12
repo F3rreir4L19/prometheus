@@ -10,7 +10,10 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use url::Url;
 
-use crate::route::{shape_cohort, ROUTE_SHAPE_VERSION};
+use crate::{
+    dom::{dom_fingerprint, DomFingerprint, DOM_STRUCTURE_VERSION},
+    route::{shape_cohort, ROUTE_SHAPE_VERSION},
+};
 
 pub const MAX_WEB_INPUT_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_WEB_RECORDS: usize = 20_000;
@@ -358,7 +361,12 @@ fn normalize(
             counts.refused += 1;
             continue;
         };
-        let (body_state, content_hash) = content_hash(&record);
+        let class = content_class(record.content_type.as_deref(), url.path());
+        let Content {
+            state: body_state,
+            hash: content_hash,
+            dom,
+        } = content(&record, class);
         let endpoint = WebEndpoint {
             // Canonical origin and path: exactly what the writer revalidates and binds to.
             scope_url: format!("{}{}", shape.origin(), url.path()),
@@ -377,8 +385,16 @@ fn normalize(
             redaction_profile: REDACTION_PROFILE.to_owned(),
             method: record.method,
             status: record.status,
-            content_class: content_class(record.content_type.as_deref(), url.path()).to_owned(),
+            content_class: class.to_owned(),
             body: body_state.to_owned(),
+            structural_hash: dom.as_ref().map(|dom| dom.structural_hash.clone()),
+            // A prefix-only fingerprint is kept for reference but never clustered.
+            simhash: dom
+                .as_ref()
+                .filter(|dom| !dom.truncated)
+                .and_then(|dom| dom.simhash),
+            dom_algorithm: dom.as_ref().map(|_| DOM_STRUCTURE_VERSION.to_owned()),
+            dom_truncated: dom.as_ref().map(|dom| dom.truncated),
         };
         match body_state {
             "hashed" => counts.bodies_hashed += 1,
@@ -405,7 +421,14 @@ fn normalize(
     }
 }
 
-fn content_hash(record: &RawRecord) -> (&'static str, String) {
+struct Content {
+    state: &'static str,
+    hash: String,
+    dom: Option<DomFingerprint>,
+}
+
+/// Hash the redacted body. HTML bodies also get a structural fingerprint of the same text.
+fn content(record: &RawRecord, class: &str) -> Content {
     let (state, text) = match &record.body {
         Body::Absent => ("absent", None),
         Body::Binary => ("binary", None),
@@ -424,10 +447,16 @@ fn content_hash(record: &RawRecord) -> (&'static str, String) {
     hasher.update(b"\0");
     hasher.update(state.as_bytes());
     hasher.update(b"\0");
-    if let Some(text) = text {
+    if let Some(text) = &text {
         hasher.update(text.as_bytes());
     }
-    (state, hasher.finalize().to_hex().to_string())
+    Content {
+        state,
+        hash: hasher.finalize().to_hex().to_string(),
+        dom: text
+            .filter(|_| class == "html")
+            .map(|text| dom_fingerprint(&text)),
+    }
 }
 
 fn content_class(content_type: Option<&str>, path: &str) -> &'static str {

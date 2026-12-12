@@ -235,3 +235,24 @@ fn redaction_profile_replaces_secrets_and_keeps_structure() {
         "ordinary-css-class-name"
     );
 }
+
+#[test]
+fn truncated_dom_fingerprints_are_marked_and_never_clustered() {
+    let engine = engine();
+    let body = "<i></i>".repeat(crate::dom::MAX_DOM_TOKENS);
+    let line = serde_json::json!({
+        "request": {"method": "GET", "endpoint": "https://www.acme.test/huge"},
+        "response": {"status_code": 200, "headers": {"content-type": "text/html"}, "body": body}
+    })
+    .to_string();
+    let import = import_katana(line.as_bytes(), &engine, engine.snapshot_id(), 10).unwrap();
+    let page = &import.endpoints[0];
+    assert_eq!(page.dom_truncated, Some(true));
+    assert!(page.structural_hash.is_some());
+    assert_eq!(page.simhash, None);
+
+    let small = katana(KATANA_1);
+    let home = find(&small, "GET https://www.acme.test/");
+    assert_eq!(home.dom_truncated, Some(false));
+    assert!(home.simhash.is_some());
+}

@@ -40,6 +40,10 @@ fn endpoint(url: &str) -> WebEndpoint {
         status: Some(200),
         content_class: "html".into(),
         body: "hashed".into(),
+        structural_hash: None,
+        simhash: None,
+        dom_algorithm: None,
+        dom_truncated: None,
     }
 }
 
@@ -130,6 +134,64 @@ async fn excluded_or_unpermitted_endpoints_never_persist() -> anyhow::Result<()>
     assert!(matches!(
         record(&crawl, WebCollector::KatanaImport, &allowed, "future", 11).await,
         Err(StorageError::InvalidObservationTime)
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn derived_dom_fields_do_not_break_exact_replays() -> anyhow::Result<()> {
+    let engine = engine("[http]")?;
+    let pool = open_in_memory().await?;
+    publish_reviewed_scope(&pool, &engine, || Ok(5)).await?;
+    let run = |endpoints: Vec<WebEndpoint>| {
+        let pool = pool.clone();
+        let engine = &engine;
+        async move {
+            record_web_run(
+                &pool,
+                engine,
+                WebRunInput {
+                    run_key: "legacy",
+                    observed_at: 6,
+                    collector: WebCollector::HarImport,
+                    endpoints: &endpoints,
+                    audit: Default::default(),
+                },
+                || Ok(10),
+            )
+            .await
+        }
+    };
+    // A run recorded before fingerprints existed...
+    let legacy = run(vec![endpoint("https://www.acme.test/")]).await?;
+    assert!(!legacy.replayed);
+    // ...replays when the same artifact now carries derived DOM fields.
+    let mut fingerprinted = endpoint("https://www.acme.test/");
+    fingerprinted.structural_hash = Some("b".repeat(64));
+    fingerprinted.simhash = Some(7);
+    fingerprinted.dom_algorithm = Some("dom-structure/1".into());
+    fingerprinted.dom_truncated = Some(false);
+    let replay = run(vec![fingerprinted]).await?;
+    assert!(replay.replayed);
+    assert_eq!(replay.deltas, legacy.deltas);
+
+    // Content changes still collide.
+    let mut changed = endpoint("https://www.acme.test/");
+    changed.content_hash = "c".repeat(64);
+    assert!(matches!(
+        run(vec![changed]).await,
+        Err(StorageError::RunCollision)
+    ));
+
+    // A truncated fingerprint must not carry a SimHash.
+    let mut truncated = endpoint("https://www.acme.test/");
+    truncated.structural_hash = Some("b".repeat(64));
+    truncated.simhash = Some(7);
+    truncated.dom_algorithm = Some("dom-structure/1".into());
+    truncated.dom_truncated = Some(true);
+    assert!(matches!(
+        record(&engine, WebCollector::HarImport, &[truncated], "trunc", 6).await,
+        Err(StorageError::UnauthorizedEndpoint)
     ));
     Ok(())
 }

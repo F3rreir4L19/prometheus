@@ -158,6 +158,12 @@ pub struct WebEndpoint {
     pub status: Option<u16>,
     pub content_class: String,
     pub body: String,
+    /// Tag skeleton hash of HTML bodies (`dom_algorithm`), with its 64-bit SimHash.
+    pub structural_hash: Option<String>,
+    pub simhash: Option<u64>,
+    pub dom_algorithm: Option<String>,
+    /// The page exceeded the token limit: the fingerprint covers a prefix and is not clustered.
+    pub dom_truncated: Option<bool>,
 }
 
 impl WebEndpoint {

@@ -1,10 +1,15 @@
 //! SQLite metadata and append-only audit. Database files must be on a local filesystem.
 
+mod clusters;
 mod passive;
 mod passive_admission;
 mod publication;
 mod web;
 
+pub use clusters::{
+    rebuild_dom_clusters, split_dom_membership, ClusterReport, DOM_CLUSTER_RADIUS,
+    DOM_CLUSTER_VERSION,
+};
 pub use passive::{
     last_collector_observed_at, record_collector_run, record_passive_run, replay_collector_run,
     LiveRunAudit, LiveRunProvenance, LiveRunReplay, LiveTool, PassiveRunInput, PassiveRunResult,
@@ -67,6 +72,10 @@ pub enum StorageError {
     PassiveRateLimited,
     #[error("web inventory contains a malformed or unauthorized endpoint")]
     UnauthorizedEndpoint,
+    #[error("reviewer identifier is invalid")]
+    InvalidReviewer,
+    #[error("observation has no live membership in that cluster")]
+    NoLiveMembership,
     #[error("invalid live collector provenance")]
     InvalidCollector,
     #[error("could not encode or decode storage metadata")]
