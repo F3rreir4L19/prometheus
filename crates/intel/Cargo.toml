@@ -8,6 +8,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+blake3.workspace = true
 domain.workspace = true
 hmac.workspace = true
 schemars.workspace = true

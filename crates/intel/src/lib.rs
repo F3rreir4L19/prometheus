@@ -1,6 +1,7 @@
 //! Model configuration, schema and deterministic redaction. Provider I/O is deferred.
 
 pub mod passive;
+pub mod triage;
 
 use domain::{AssetId, EvidenceId, ProgramId};
 use hmac::{Hmac, Mac};
@@ -18,13 +19,20 @@ pub enum LlmProvider {
     OpenRouter,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProviderProfile {
     pub provider: LlmProvider,
     pub endpoint: String,
     pub model: String,
     pub credential_env: String,
+    /// Output ceiling sent to the provider and reserved from the budget.
+    pub max_output_tokens: u32,
+    /// Prompts estimated above this many tokens are held for review instead of sent.
+    pub max_input_tokens: u32,
+    /// Prices in currency microunits per million tokens, in the budget's currency.
+    pub input_microunits_per_mtok: u64,
+    pub output_microunits_per_mtok: u64,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -36,7 +44,7 @@ pub struct DailyBudget {
     pub currency: String,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelBrokerConfig {
     pub program_id: ProgramId,
@@ -48,7 +56,7 @@ pub struct ModelBrokerConfig {
     pub redaction_version: String,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TriageDisposition {
     Dismiss,
@@ -56,7 +64,7 @@ pub enum TriageDisposition {
     NeedsHumanReview,
 }
 
-#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TriageResult {
     pub asset_id: AssetId,
