@@ -103,6 +103,30 @@ async fn excluded_or_unpermitted_endpoints_never_persist() -> anyhow::Result<()>
         Err(StorageError::UnauthorizedEndpoint)
     ));
 
+    // Origin and route moved together to an excluded host, scope URL left on an allowed one.
+    let mut moved = endpoint("https://www.acme.test/");
+    moved.origin = "https://admin.acme.test".into();
+    moved.route = "GET https://admin.acme.test/".into();
+    assert!(matches!(
+        record(&crawl, WebCollector::KatanaImport, &[moved], "moved", 6).await,
+        Err(StorageError::UnauthorizedEndpoint)
+    ));
+
+    // A route path that does not describe the authorized path is refused, even via placeholders.
+    for (scope_path, route_path, ok) in [
+        ("/reset/abc123", "/reset/[token]", true),
+        ("/u/d41d8cd98f00b204e9800998ecf8427e/x", "/u/[hex]/x", true),
+        ("/reset/abc", "/admin/[token]", false),
+        ("/reset/a/b", "/reset/[token]", false),
+        ("/reset/", "/reset/[token]", false),
+        ("/a", "/b", false),
+    ] {
+        let mut candidate = endpoint(&format!("https://www.acme.test{scope_path}"));
+        candidate.route = format!("GET https://www.acme.test{route_path}");
+        let result = record(&crawl, WebCollector::KatanaImport, &[candidate], "path", 6).await;
+        assert_eq!(result.is_ok(), ok, "{scope_path} {route_path}");
+    }
+
     assert!(matches!(
         record(&crawl, WebCollector::KatanaImport, &allowed, "future", 11).await,
         Err(StorageError::InvalidObservationTime)

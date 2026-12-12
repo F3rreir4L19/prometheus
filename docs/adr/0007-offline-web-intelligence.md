@@ -28,7 +28,7 @@ O template separa a origem do caminho com um espaço, como em `https://api.acme.
 
 `web-inventory` importa dois artefatos locais: JSONL do katana (`request.method`, `request.endpoint`, `response.status_code`, `response.headers`, `response.body`, `response.xhr_requests` e `response.forms`) e HAR 1.2 (`log.entries[].request` e `.response`). O Prometheus não faz requisições nessa etapa. Cada arquivo é lido com limite de 64 MiB e 20 mil registros. Corpos acima de 2 MiB ou em base64 não são hasheados e ficam marcados.
 
-Cada URL passa pelo Scope Engine com a ação que gerou o dado: `crawl` para o katana e `http` para o HAR. `DENY` e `UNKNOWN` são descartados antes de qualquer escrita, e só as contagens entram na auditoria. A gravação revalida o snapshot publicado e a decisão de cada URL sob o lock de escrita do SQLite.
+Cada URL passa pelo Scope Engine com a ação que gerou o dado: `crawl` para o katana e `http` para o HAR. `DENY` e `UNKNOWN` são descartados antes de qualquer escrita, e só as contagens entram na auditoria. A gravação revalida o snapshot publicado e a decisão de cada URL sob o lock de escrita do SQLite. A origem e a rota gravadas precisam descrever a URL autorizada: a URL é exatamente origem mais caminho, e cada marcador de redação na rota cobre ao menos um caractere de um único segmento.
 
 | Entidade | Conteúdo |
 |---|---|
@@ -37,7 +37,7 @@ Cada URL passa pelo Scope Engine com a ação que gerou o dado: `crawl` para o k
 | `endpoints` | Rota canônica, forma `route-shape/1` vigente e assinatura de parâmetros. É interpretação: a forma pode mudar de versão |
 | Observação | Hash BLAKE3 do conteúdo redigido, status HTTP, classe de conteúdo, forma e ID da forma no momento, perfil de redação |
 
-O perfil `web-body/1` substitui e-mails, JWTs, sequências hexadecimais de 32 caracteres ou mais e tokens de 24 caracteres ou mais com maiúscula, minúscula e dígito. O mesmo perfil redige o caminho da rota canônica. O corpo nunca é persistido, só o hash do texto redigido. Valores de query, cabeçalhos e cookies não são persistidos.
+O perfil `web-body/1` substitui e-mails, JWTs, sequências hexadecimais de 32 caracteres ou mais e tokens de 24 caracteres ou mais com maiúscula, minúscula e dígito. O mesmo perfil redige o caminho da rota canônica, os literais da forma de rota e os nomes de parâmetros, antes de o ID da forma ser calculado. O corpo nunca é persistido, só o hash do texto redigido. Valores de query, cabeçalhos e cookies não são persistidos.
 
 Toda importação é parcial: registra presença, endpoint novo (`new_asset`) e conteúdo alterado (`changed_asset`, comparado com a última observação do mesmo coletor), e nunca confirma ausência. Cada execução tem `run-key` e `observed_at` crescente por coletor. Uma repetição exata devolve os deltas originais.
 

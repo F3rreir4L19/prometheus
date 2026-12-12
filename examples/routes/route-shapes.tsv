@@ -30,3 +30,6 @@ https://münchen.acme.test/v1/items/7	https://xn--mnchen-3ya.acme.test /v1/items
 https://app.acme.test/sdk/1.2.3-rc.1/client.js	https://app.acme.test /sdk/1.2.3-rc.1/client.js
 https://app.acme.test/sdk/2.4.3-rc.2/client.js	https://app.acme.test /sdk/2.4.3-rc.2/client.js
 https://app.acme.test/sdk/v1.2.3+build.5	https://app.acme.test /sdk/v1.2.3+build.5
+https://app.acme.test/reset/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa	https://app.acme.test /reset/[hex]
+https://app.acme.test/s?aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=1	https://app.acme.test /s?[hex]
+https://app.acme.test/u/jane.doe@acme.test/profile	https://app.acme.test /u/[email]/profile

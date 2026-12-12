@@ -2,6 +2,7 @@
 //! Provider I/O is deferred.
 
 pub mod passive;
+pub mod redact;
 pub mod route;
 pub mod web;
 

@@ -164,14 +164,92 @@ fn valid_endpoint(endpoint: &WebEndpoint) -> bool {
         && bounded(&endpoint.origin, 512)
         && bounded(&endpoint.route, 8 * 1024)
         && endpoint.param_signature.len() <= 4 * 1024
-        && endpoint
-            .route
-            .starts_with(&format!("{} {}", endpoint.method, endpoint.origin))
+        && bound_to_scope_url(endpoint)
         && endpoint.content_hash.len() == 64
         && endpoint
             .content_hash
             .bytes()
             .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// The stored origin and route must describe the URL that was authorized: the scope URL is
+/// `origin + path`, and the route is `METHOD origin path` where each redaction placeholder
+/// stands for at least one character of a single path segment.
+fn bound_to_scope_url(endpoint: &WebEndpoint) -> bool {
+    let origin = endpoint.origin.as_str();
+    let Some((scheme, authority)) = origin.split_once("://") else {
+        return false;
+    };
+    if !matches!(scheme, "http" | "https")
+        || authority.is_empty()
+        || authority.contains(['/', '?', '#', ' ', '@'])
+    {
+        return false;
+    }
+    let Some(path) = endpoint.scope_url.strip_prefix(origin) else {
+        return false;
+    };
+    let Some(route_path) = endpoint
+        .route
+        .strip_prefix(endpoint.method.as_str())
+        .and_then(|rest| rest.strip_prefix(' '))
+        .and_then(|rest| rest.strip_prefix(origin))
+    else {
+        return false;
+    };
+    path.starts_with('/') && !path.contains(['?', '#', ' ']) && matches_redacted(route_path, path)
+}
+
+const PLACEHOLDERS: [&str; 4] = ["[email]", "[jwt]", "[hex]", "[token]"];
+
+fn matches_redacted(pattern: &str, path: &str) -> bool {
+    let mut pieces: Vec<Option<&str>> = Vec::new();
+    let mut rest = pattern;
+    while !rest.is_empty() {
+        let next = PLACEHOLDERS
+            .iter()
+            .filter_map(|placeholder| rest.find(placeholder).map(|at| (at, placeholder.len())))
+            .min();
+        match next {
+            Some((at, len)) => {
+                if at > 0 {
+                    pieces.push(Some(&rest[..at]));
+                }
+                pieces.push(None);
+                rest = &rest[at + len..];
+            }
+            None => {
+                pieces.push(Some(rest));
+                rest = "";
+            }
+        }
+    }
+    // reachable[j]: the pieces consumed so far can end at byte j of the path.
+    let bytes = path.as_bytes();
+    let mut reachable = vec![false; bytes.len() + 1];
+    reachable[0] = true;
+    for piece in pieces {
+        let mut next = vec![false; bytes.len() + 1];
+        for start in (0..=bytes.len()).filter(|&j| reachable[j]) {
+            match piece {
+                Some(literal) => {
+                    if path.as_bytes()[start..].starts_with(literal.as_bytes()) {
+                        next[start + literal.len()] = true;
+                    }
+                }
+                None => {
+                    for end in start + 1..=bytes.len() {
+                        if bytes[end - 1] == b'/' {
+                            break;
+                        }
+                        next[end] = true;
+                    }
+                }
+            }
+        }
+        reachable = next;
+    }
+    reachable[bytes.len()]
 }
 
 struct WebWrite<'a> {

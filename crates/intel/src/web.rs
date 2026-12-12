@@ -15,7 +15,7 @@ use crate::route::{shape_cohort, ROUTE_SHAPE_VERSION};
 pub const MAX_WEB_INPUT_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_WEB_RECORDS: usize = 20_000;
 pub const MAX_HASHED_BODY_BYTES: usize = 2 * 1024 * 1024;
-pub const REDACTION_PROFILE: &str = "web-body/1";
+pub use crate::redact::{redact_text, REDACTION_PROFILE};
 
 #[derive(Debug, Error, Eq, PartialEq)]
 pub enum WebInputError {
@@ -360,7 +360,8 @@ fn normalize(
         };
         let (body_state, content_hash) = content_hash(&record);
         let endpoint = WebEndpoint {
-            scope_url: record.url.split('?').next().unwrap_or_default().to_owned(),
+            // Canonical origin and path: exactly what the writer revalidates and binds to.
+            scope_url: format!("{}{}", shape.origin(), url.path()),
             origin: shape.origin().to_owned(),
             route: format!(
                 "{} {}{}",
@@ -452,78 +453,6 @@ fn content_class(content_type: Option<&str>, path: &str) -> &'static str {
     } else {
         "unknown"
     }
-}
-
-/// `web-body/1`: replace e-mails, JWTs, long hex runs and long mixed-case tokens.
-pub fn redact_text(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut run = String::new();
-    for ch in text.chars() {
-        if ch.is_ascii_alphanumeric() || "-_.+/=@".contains(ch) {
-            run.push(ch);
-        } else {
-            flush_run(&mut run, &mut out);
-            out.push(ch);
-        }
-    }
-    flush_run(&mut run, &mut out);
-    out
-}
-
-fn flush_run(run: &mut String, out: &mut String) {
-    if run.is_empty() {
-        return;
-    }
-    out.push_str(&redact_run(run));
-    run.clear();
-}
-
-fn redact_run(run: &str) -> String {
-    if is_email(run) {
-        return "[email]".to_owned();
-    }
-    if run.starts_with("eyJ") && run.matches('.').count() == 2 {
-        return "[jwt]".to_owned();
-    }
-    let mut out = String::with_capacity(run.len());
-    let mut piece = String::new();
-    for ch in run.chars() {
-        if "./+=@".contains(ch) {
-            out.push_str(&redact_piece(&piece));
-            piece.clear();
-            out.push(ch);
-        } else {
-            piece.push(ch);
-        }
-    }
-    out.push_str(&redact_piece(&piece));
-    out
-}
-
-fn redact_piece(piece: &str) -> String {
-    let hex = piece.len() >= 32 && piece.bytes().all(|b| b.is_ascii_hexdigit());
-    let token = piece.len() >= 24
-        && piece.bytes().any(|b| b.is_ascii_uppercase())
-        && piece.bytes().any(|b| b.is_ascii_lowercase())
-        && piece.bytes().any(|b| b.is_ascii_digit());
-    if hex {
-        "[hex]".to_owned()
-    } else if token {
-        "[token]".to_owned()
-    } else {
-        piece.to_owned()
-    }
-}
-
-fn is_email(run: &str) -> bool {
-    let Some((local, domain)) = run.split_once('@') else {
-        return false;
-    };
-    !local.is_empty()
-        && !domain.contains('@')
-        && domain.contains('.')
-        && !domain.starts_with('.')
-        && !domain.ends_with('.')
 }
 
 #[cfg(test)]
