@@ -50,6 +50,7 @@ impl FakeClient {
                                     input_tokens: 300,
                                     output_tokens: 40,
                                 },
+                                truncated: false,
                             })
                             .map_err(|()| ModelError::Provider)
                     })
@@ -444,5 +445,28 @@ async fn the_ledger_is_append_only() -> anyhow::Result<()> {
     ] {
         assert!(sqlx::query(statement).execute(&pool).await.is_err(), "{statement}");
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn truncated_answers_are_held_even_when_they_parse() -> anyhow::Result<()> {
+    let pool = setup().await?;
+    let budget = budget(10);
+    let req = request(&pool, r#"{"n":"t"}"#, &["ev-lab-1"]).await?;
+    let client = FakeClient::new(vec![Ok(&answer(&req, &["ev-lab-1"], "dismiss"))]);
+    client.answers.borrow_mut().iter_mut().for_each(|answer| {
+        if let Ok(response) = answer {
+            response.truncated = true;
+        }
+    });
+    assert_eq!(
+        run(&pool, &client, &budget, &req).await?,
+        TriageOutcome::Held {
+            hold: HoldReason::Rejected {
+                rejection: Rejection::Incomplete
+            }
+        }
+    );
+    assert_eq!(ledger(&pool).await?, [("rejected".to_owned(), 380)]);
     Ok(())
 }

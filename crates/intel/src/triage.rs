@@ -126,6 +126,8 @@ pub enum Rejection {
     /// An evidence ID that was not in the request, including other programs' evidence.
     UnknownEvidence,
     DuplicateEvidence,
+    /// The provider stopped early (token ceiling, refusal or safety stop).
+    Incomplete,
 }
 
 /// Parse and check an untrusted model answer against the request it answers.
@@ -205,7 +207,27 @@ pub enum ModelError {
 #[derive(Clone, Debug)]
 pub struct ModelResponse {
     pub output: Vec<u8>,
+    /// Reported usage, or the reserved worst case when the provider reports none.
     pub usage: Usage,
+    /// The provider did not finish normally; the output is never trusted.
+    pub truncated: bool,
+}
+
+/// Minimal strict-mode schema sent to providers. The local validator stays authoritative.
+pub fn provider_schema() -> serde_json::Value {
+    serde_json::json!({
+        "type": "object",
+        "properties": {
+            "asset_id": {"type": "string"},
+            "evidence_ids": {"type": "array", "items": {"type": "string"}},
+            "disposition": {
+                "type": "string",
+                "enum": ["dismiss", "needs_evidence", "needs_human_review"]
+            }
+        },
+        "required": ["asset_id", "evidence_ids", "disposition"],
+        "additionalProperties": false
+    })
 }
 
 /// A provider adapter. It receives only the prompt; it never gets tools or execution credentials.
