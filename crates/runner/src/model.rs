@@ -271,7 +271,11 @@ impl HttpModelClient {
                     candidate["finishReason"] != "STOP"
                         || !value["promptFeedback"]["blockReason"].is_null(),
                     count("/usageMetadata/promptTokenCount"),
-                    count("/usageMetadata/candidatesTokenCount"),
+                    // Thinking models bill thoughts as output but report them separately.
+                    count("/usageMetadata/candidatesTokenCount").map(|candidates| {
+                        candidates
+                            .saturating_add(count("/usageMetadata/thoughtsTokenCount").unwrap_or(0))
+                    }),
                 )
             }
         };

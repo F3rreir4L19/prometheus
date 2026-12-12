@@ -41,7 +41,7 @@ Triggers garantem que uma chamada nasce `reserved` ou `cache_hit`, que só uma r
 |---|---|---|---|
 | `open_ai` | `POST {endpoint}/responses`, `text.format` `json_schema` estrito, `max_output_tokens`, `store: false`, Bearer | `output[].content[]` do tipo `output_text`; `usage.input_tokens`/`output_tokens` | `status` diferente de `completed`, ou conteúdo `refusal` |
 | `open_router`, `open_ai_compatible` | `POST {endpoint}/chat/completions`, `response_format` `json_schema` estrito, `max_tokens`, Bearer. Na OpenRouter, `provider.require_parameters` | `choices[0].message.content`; `usage.prompt_tokens`/`completion_tokens` | `finish_reason` diferente de `stop`, ou `refusal` |
-| `gemini` | `POST {endpoint}/models/{model}:generateContent`, `systemInstruction`, `generationConfig.responseMimeType` e `responseJsonSchema`, `maxOutputTokens`, `x-goog-api-key` | `candidates[0].content.parts[].text`; `usageMetadata.promptTokenCount`/`candidatesTokenCount` | `finishReason` diferente de `STOP`, ou `promptFeedback.blockReason` |
+| `gemini` | `POST {endpoint}/models/{model}:generateContent`, `systemInstruction`, `generationConfig.responseMimeType` e `responseJsonSchema`, `maxOutputTokens`, `x-goog-api-key` | `candidates[0].content.parts[].text`; `usageMetadata.promptTokenCount`; saída = `candidatesTokenCount` + `thoughtsTokenCount` | `finishReason` diferente de `STOP`, ou `promptFeedback.blockReason` |
 
 Uma parada anormal marca a resposta como truncada. O broker a registra como `rejected` (`incomplete`) com o uso consumido, mesmo que o texto seja JSON válido. Sem uso informado, o adaptador contabiliza o pior caso reservado.
 

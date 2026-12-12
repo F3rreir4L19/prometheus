@@ -226,6 +226,29 @@ async fn gemini_generate_content_request_and_answer() {
         false
     );
 
+    // Thinking tokens are billed as output and must be charged.
+    let thinking = json!({
+        "candidates": [{"content": {"parts": [{"text": ANSWER}]}, "finishReason": "STOP"}],
+        "usageMetadata": {"promptTokenCount": 280, "candidatesTokenCount": 15,
+                          "thoughtsTokenCount": 900, "totalTokenCount": 1195}
+    });
+    let response = call(
+        LlmProvider::Gemini,
+        "/v1/models/model-a:generateContent",
+        200,
+        thinking,
+    )
+    .await
+    .0
+    .unwrap();
+    assert_eq!(
+        response.usage,
+        Usage {
+            input_tokens: 280,
+            output_tokens: 915
+        }
+    );
+
     for reply in [
         json!({"candidates": [{"content": {"parts": [{"text": "{"}]}, "finishReason": "MAX_TOKENS"}],
                "usageMetadata": {"promptTokenCount": 280, "candidatesTokenCount": 200}}),
