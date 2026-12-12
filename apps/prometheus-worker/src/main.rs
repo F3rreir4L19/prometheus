@@ -44,6 +44,8 @@ enum Command {
     PassiveSync(passive::SyncArgs),
     /// Issue review approvals and apply signed confirmations from the control plane.
     Approval(approval::ApprovalArgs),
+    /// Serve the loopback review API that applies signed confirmations.
+    ServeReview(approval::ServeReviewArgs),
     /// Send periodic signed heartbeats to the control plane.
     Heartbeat(control::HeartbeatArgs),
 }
@@ -102,6 +104,7 @@ async fn main() -> Result<()> {
         Command::PublishScope { scope, db } => passive::publish_scope(&scope, &db).await,
         Command::PassiveSync(args) => passive::sync(args).await,
         Command::Approval(args) => approval::run(args).await,
+        Command::ServeReview(args) => approval::serve(args).await,
         Command::Heartbeat(args) => control::heartbeat(args).await,
     }
 }

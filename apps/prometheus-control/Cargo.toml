@@ -13,10 +13,13 @@ axum = { workspace = true, features = ["http1", "json", "tokio"] }
 clap.workspace = true
 control-protocol = { path = "../../crates/control-protocol" }
 domain.workspace = true
-reqwest = { version = "=0.12.28", default-features = false }
+reqwest = { version = "=0.12.28", default-features = false, features = ["json"] }
 teloxide = { version = "=0.17.0", default-features = false, features = ["rustls"] }
+serde_json.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["net", "sync", "time"] }
+url.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
