@@ -1,0 +1,53 @@
+# Issue #1: regression matrix against examples/lab-scope.yaml, action http.
+# Columns: target <TAB> expected decision <TAB> why. Escapes: \t \n \r \0 in the target.
+# Ambiguous spellings must answer UNKNOWN even when a lenient parser would map them to an allowed URL.
+https://example.org/docs/../admin	UNKNOWN	dot segment
+https://example.org/docs/./page	UNKNOWN	single dot segment
+https://example.org/docs/%2e%2e/admin	UNKNOWN	encoded dot segment
+https://example.org/docs/%2E%2E/admin	UNKNOWN	encoded dot segment, upper case
+https://example.org/docs%2fadmin	UNKNOWN	encoded slash
+https://example.org/docs%5cadmin	UNKNOWN	encoded backslash
+https://example.org/docs//page	UNKNOWN	double slash
+https://example.org\docs\page	UNKNOWN	backslash as separator
+https://example.org/docs\..\admin	UNKNOWN	backslash dot segment
+https://example.org@evil.example.net/docs	UNKNOWN	userinfo hides the real host
+https://user:pass@example.org/docs	UNKNOWN	credentials in authority
+https://example.org/docs#/../admin	UNKNOWN	fragment
+https://example.org/docs/page\t	UNKNOWN	trailing tab
+https://example.org/do\ncs	UNKNOWN	embedded newline
+https://example.org/docs\r	UNKNOWN	carriage return
+https://example.org/docs\0	UNKNOWN	NUL byte
+https://example.org/docs page	UNKNOWN	space in path
+https://example.org:0/docs	UNKNOWN	port zero
+https://example.org:99999/docs	UNKNOWN	port overflow
+https://example.org:443x/docs	UNKNOWN	non-numeric port
+https:/example.org/docs	UNKNOWN	missing slash after scheme
+https:///example.org/docs	UNKNOWN	empty authority
+https://	UNKNOWN	empty host
+//example.org/docs	UNKNOWN	scheme-relative
+ftp://example.org/docs	UNKNOWN	unsupported scheme
+javascript:alert(1)	UNKNOWN	script scheme
+https://[::ffff:192.0.2.1%25eth0]/	UNKNOWN	IPv6 zone identifier
+https://0xc0.0.2.10/	UNKNOWN	hexadecimal IPv4
+https://3221225994/	UNKNOWN	integer IPv4
+https://192.0.2.010/	UNKNOWN	octal-looking IPv4
+https://api.example.com%2eevil.example.net/	UNKNOWN	encoded dot in host
+https://api.example.com./	ALLOW	trailing dot is the same host
+# Canonical samples keep their expected result.
+https://example.org/docs	ALLOW	exact prefix
+https://example.org/docs/page	ALLOW	segment boundary
+https://example.org/docs?token=1	ALLOW	query is ignored by prefix matching
+https://example.org/docsets	UNKNOWN	not a segment boundary
+https://EXAMPLE.org/docs	ALLOW	host case
+https://example.org:443/docs	ALLOW	default port
+https://example.org:8443/docs	UNKNOWN	different port
+http://example.org/docs	UNKNOWN	different scheme
+https://api.example.com/v1	ALLOW	wildcard descendant
+https://payments.example.com/	DENY	explicit exclusion
+https://PAYMENTS.Example.COM./	DENY	exclusion survives case and trailing dot
+https://example.com/	UNKNOWN	wildcard excludes the apex
+https://192.0.2.1/	DENY	excluded IP inside allowed CIDR
+https://[::ffff:192.0.2.1]/	DENY	mapped IPv6 converges to the excluded IPv4
+https://192.0.2.130/	UNKNOWN	outside the CIDR
+https://xn--mnchen-3ya.example/	ALLOW	IDNA A-label
+https://münchen.example/	ALLOW	IDNA U-label
