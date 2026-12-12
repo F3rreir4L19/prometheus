@@ -3,6 +3,7 @@
 
 pub mod passive;
 pub mod route;
+pub mod web;
 
 use domain::{AssetId, EvidenceId, ProgramId};
 use hmac::{Hmac, Mac};

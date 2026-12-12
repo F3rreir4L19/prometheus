@@ -13,6 +13,7 @@ use serde::Serialize;
 
 mod control;
 mod passive;
+mod web;
 
 #[derive(Parser)]
 #[command(about = "Prometheus scope audit and local asset inventory")]
@@ -41,6 +42,8 @@ enum Command {
     },
     /// Synchronize a local or passive provider inventory and calculate deltas.
     PassiveSync(passive::SyncArgs),
+    /// Import katana JSONL or HAR into the offline endpoint inventory.
+    WebInventory(web::WebArgs),
     /// Send periodic signed heartbeats to the control plane.
     Heartbeat(control::HeartbeatArgs),
 }
@@ -98,6 +101,7 @@ async fn main() -> Result<()> {
         } => shadow(&scope, &targets, action.into()),
         Command::PublishScope { scope, db } => passive::publish_scope(&scope, &db).await,
         Command::PassiveSync(args) => passive::sync(args).await,
+        Command::WebInventory(args) => web::inventory(args).await,
         Command::Heartbeat(args) => control::heartbeat(args).await,
     }
 }

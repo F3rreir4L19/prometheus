@@ -52,6 +52,14 @@ pub struct RouteShape {
 }
 
 impl RouteShape {
+    pub fn origin(&self) -> &str {
+        &self.origin
+    }
+
+    pub fn query_keys(&self) -> impl Iterator<Item = &str> {
+        self.query_keys.iter().map(String::as_str)
+    }
+
     pub fn algorithm_version(&self) -> &'static str {
         ROUTE_SHAPE_VERSION
     }
