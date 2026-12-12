@@ -9,9 +9,7 @@ use sqlx::SqlitePool;
 
 use crate::{stable_id, StorageError};
 
-/// Leader clustering on `simhash64-shingle4/1` with a Hamming radius of 3 bits.
-pub const DOM_CLUSTER_VERSION: &str = "dom-cluster/1";
-pub const DOM_CLUSTER_RADIUS: u32 = 3;
+pub use domain::{DOM_CLUSTER_RADIUS, DOM_CLUSTER_VERSION};
 const MAX_REVIEWER_BYTES: usize = 64;
 
 #[derive(Debug, Default, Eq, PartialEq, Serialize)]
