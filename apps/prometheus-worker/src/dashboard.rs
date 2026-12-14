@@ -38,6 +38,9 @@ pub async fn run(args: DashboardArgs) -> Result<()> {
     if !args.db.is_file() {
         bail!("database does not exist");
     }
+    if let Some(out) = &args.out {
+        refuse_database_paths(&args.db, out)?;
+    }
     let pool = open_local(&args.db).await?;
     let metrics = dashboard_metrics(&pool, unix_time_seconds()?, args.days).await?;
     pool.close().await;
@@ -49,6 +52,34 @@ pub async fn run(args: DashboardArgs) -> Result<()> {
     Ok(())
 }
 
+/// The dashboard must never replace the database it reads, its SQLite sidecars included, whatever
+/// spelling of the path the operator used.
+fn refuse_database_paths(db: &Path, out: &Path) -> Result<()> {
+    let db = fs::canonicalize(db).context("could not resolve the database path")?;
+    let name = out.file_name().context("--out needs a file name")?;
+    let parent = match out.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    let Ok(parent) = fs::canonicalize(parent) else {
+        // A missing directory cannot hold the database; the write reports it.
+        return Ok(());
+    };
+    let target = fs::canonicalize(parent.join(name)).unwrap_or_else(|_| parent.join(name));
+    let mut guarded = vec![db.clone()];
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let mut sidecar = db.clone().into_os_string();
+        sidecar.push(suffix);
+        guarded.push(PathBuf::from(sidecar));
+    }
+    if guarded.contains(&target) {
+        bail!("--out must not name the database or its SQLite files");
+    }
+    Ok(())
+}
+
+/// Writes through a temporary file that only this run owns, then renames it into place, so a
+/// reader or a concurrent run never sees a partial dashboard.
 fn write_atomically(out: &Path, bytes: &[u8]) -> Result<()> {
     if out.is_dir() {
         bail!("--out names a directory");
@@ -57,18 +88,21 @@ fn write_atomically(out: &Path, bytes: &[u8]) -> Result<()> {
         .file_name()
         .and_then(|name| name.to_str())
         .context("--out needs a file name")?;
-    let partial = out.with_file_name(format!(".{name}.partial"));
-    let written = (|| -> Result<()> {
-        let mut file = fs::File::create(&partial).context("could not create the dashboard")?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        fs::rename(&partial, out).context("could not replace the dashboard")?;
-        Ok(())
-    })();
-    if written.is_err() {
-        let _ = fs::remove_file(&partial);
-    }
-    written
+    let dir = match out.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    let mut file = tempfile::Builder::new()
+        .prefix(&format!(".{name}."))
+        .suffix(".partial")
+        .tempfile_in(dir)
+        .context("could not create the dashboard")?;
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    file.persist(out)
+        .map_err(|error| error.error)
+        .context("could not replace the dashboard")?;
+    Ok(())
 }
 
 fn escape(text: &str) -> String {

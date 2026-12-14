@@ -109,6 +109,23 @@ fn the_dashboard_is_written_from_aggregates_only() -> Result<()> {
             "{private} reached the JSON"
         );
     }
-    ensure!(!temp.path().join(".painel.html.partial").exists());
+    let leftovers = fs::read_dir(temp.path())?
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.file_name().to_string_lossy().ends_with(".partial"))
+        .count();
+    ensure!(leftovers == 0, "a temporary dashboard was left behind");
+
+    let before = fs::read(&db)?;
+    let relative = temp.path().join(".").join("live.sqlite");
+    for target in [db.clone(), relative, temp.path().join("live.sqlite-wal")] {
+        let refused = worker()
+            .args(["dashboard", "--db"])
+            .arg(&db)
+            .arg("--out")
+            .arg(&target)
+            .output()?;
+        ensure!(!refused.status.success(), "{target:?} was accepted");
+    }
+    ensure!(fs::read(&db)? == before, "the database was touched");
     Ok(())
 }
