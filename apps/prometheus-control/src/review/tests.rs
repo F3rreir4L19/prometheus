@@ -222,4 +222,33 @@ async fn delivery_maps_worker_answers() {
     let unreachable = WorkerReviewClient::new("http://127.0.0.1:1").unwrap();
     assert_eq!(unreachable.deliver(&envelope).await, Delivery::Unavailable);
     assert!(!Delivery::Unavailable.is_final() && Delivery::Consumed.is_final());
+    // Identity, chat and clock refusals leave the approval pending for another reviewer.
+    for reason in [
+        "reviewer_not_allowed",
+        "wrong_chat",
+        "outside_time_window",
+        "refused",
+    ] {
+        assert!(!Delivery::Refused(reason.into()).is_final(), "{reason}");
+    }
+    for reason in [
+        "not_pending",
+        "expired",
+        "stale_snapshot",
+        "unknown_approval",
+    ] {
+        assert!(Delivery::Refused(reason.into()).is_final(), "{reason}");
+    }
+}
+
+#[test]
+fn pending_state_follows_settlement_and_expiry() {
+    let (desk, mut prompts) = desk();
+    desk.register(payload("ap-1", 100), 101).unwrap();
+    let data = prompts.try_recv().unwrap().callback_data;
+    assert!(desk.is_pending(&data, 101));
+    assert!(!desk.is_pending(&data, 400), "expired");
+    assert!(!desk.is_pending("approve:unknown", 101));
+    desk.settle(&data);
+    assert!(!desk.is_pending(&data, 101));
 }

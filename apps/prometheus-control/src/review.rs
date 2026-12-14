@@ -247,6 +247,18 @@ impl ReviewDesk {
         .map_err(|_| CallbackError::Signing)
     }
 
+    /// Whether the approval behind a prompt can still be pressed.
+    pub fn is_pending(&self, callback_data: &str, now: u64) -> bool {
+        callback_data
+            .strip_prefix(CALLBACK_PREFIX)
+            .zip(self.pending.lock().ok())
+            .is_some_and(|(opaque, pending)| {
+                pending
+                    .get(opaque)
+                    .is_some_and(|entry| now < entry.expires_at)
+            })
+    }
+
     /// Forget an approval once the worker gave a final answer for it.
     pub fn settle(&self, callback_data: &str) {
         if let (Some(opaque), Ok(mut pending)) = (
@@ -265,15 +277,32 @@ impl ReviewDesk {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Delivery {
     Consumed,
-    /// The worker refused; the approval is no longer usable (or never was).
+    /// The worker refused this attempt. Whether the approval is still usable depends on the reason.
     Refused(String),
     /// Transport or worker failure; the approval stays pending for another try.
     Unavailable,
 }
 
+/// Refusals after which no reviewer can ever consume the approval through this desk. The worker
+/// keeps an approval pending after identity, chat or clock refusals, so those must not settle it:
+/// another, authorized reviewer can still press the same button.
+const TERMINAL_REFUSALS: [&str; 6] = [
+    "unknown_approval",
+    "not_pending",
+    "expired",
+    "stale_snapshot",
+    "nonce_mismatch",
+    "operation_mismatch",
+];
+
 impl Delivery {
+    /// True when the desk should forget the approval.
     pub fn is_final(&self) -> bool {
-        !matches!(self, Self::Unavailable)
+        match self {
+            Self::Consumed => true,
+            Self::Refused(reason) => TERMINAL_REFUSALS.contains(&reason.as_str()),
+            Self::Unavailable => false,
+        }
     }
 }
 

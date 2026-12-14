@@ -232,22 +232,111 @@ fn unix_now() -> u64 {
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
+/// Sends review prompts. Implemented by Telegram and by test doubles.
+pub(crate) trait PromptTransport {
+    fn send_prompt(&self, prompt: &ReviewPrompt) -> impl Future<Output = bool> + Send;
+    /// Whether the approval behind the prompt can still be pressed.
+    fn still_pending(&self, prompt: &ReviewPrompt, now: u64) -> bool;
+}
+
+impl PromptTransport for Telegram {
+    fn send_prompt(&self, prompt: &ReviewPrompt) -> impl Future<Output = bool> + Send {
+        Telegram::send_prompt(self, prompt)
+    }
+
+    fn still_pending(&self, prompt: &ReviewPrompt, now: u64) -> bool {
+        self.reviews
+            .as_ref()
+            .is_some_and(|(desk, _)| desk.is_pending(&prompt.callback_data, now))
+    }
+}
+
+/// A worker announcement is answered once and repeated announcements are duplicates, so the
+/// control plane retries a failed prompt itself, until it is sent, settled or expired.
+const PROMPT_ATTEMPTS: u32 = 6;
+const PROMPT_RETRY_CAPACITY: usize = 64;
+const PROMPT_RETRY_MAX_DELAY: Duration = Duration::from_secs(300);
+
+struct Retry {
+    prompt: ReviewPrompt,
+    attempts: u32,
+    due: tokio::time::Instant,
+}
+
 /// Ask for each announced approval. Without Telegram the request is only logged.
 pub async fn drain_review_prompts(
-    mut prompts: mpsc::Receiver<ReviewPrompt>,
+    prompts: mpsc::Receiver<ReviewPrompt>,
     telegram: Option<&Telegram>,
 ) {
-    while let Some(prompt) = prompts.recv().await {
-        let sent = match telegram {
-            Some(telegram) => telegram.send_prompt(&prompt).await,
-            None => false,
+    match telegram {
+        Some(telegram) => deliver_prompts(prompts, telegram, Duration::from_secs(5)).await,
+        None => {
+            let mut prompts = prompts;
+            while let Some(prompt) = prompts.recv().await {
+                eprintln!(
+                    "review pending without Telegram delivery: {}",
+                    prompt.approval_id
+                );
+            }
+        }
+    }
+}
+
+pub(crate) async fn deliver_prompts(
+    mut prompts: mpsc::Receiver<ReviewPrompt>,
+    transport: &impl PromptTransport,
+    base_delay: Duration,
+) {
+    let mut retries: Vec<Retry> = Vec::new();
+    let mut open = true;
+    while open || !retries.is_empty() {
+        let next_due = retries.iter().map(|retry| retry.due).min();
+        let (prompt, attempts) = tokio::select! {
+            received = prompts.recv(), if open => match received {
+                Some(prompt) => (prompt, 0),
+                None => {
+                    open = false;
+                    continue;
+                }
+            },
+            () = sleep_until_due(next_due) => {
+                let now = tokio::time::Instant::now();
+                let Some(index) = retries.iter().position(|retry| retry.due <= now) else {
+                    continue;
+                };
+                let retry = retries.swap_remove(index);
+                (retry.prompt, retry.attempts)
+            }
         };
-        if !sent {
+        if !transport.still_pending(&prompt, unix_now()) {
+            continue;
+        }
+        if transport.send_prompt(&prompt).await {
+            continue;
+        }
+        let attempts = attempts + 1;
+        if attempts >= PROMPT_ATTEMPTS || retries.len() >= PROMPT_RETRY_CAPACITY {
             eprintln!(
                 "review pending without Telegram delivery: {}",
                 prompt.approval_id
             );
+            continue;
         }
+        let delay = base_delay
+            .saturating_mul(1 << (attempts - 1))
+            .min(PROMPT_RETRY_MAX_DELAY);
+        retries.push(Retry {
+            prompt,
+            attempts,
+            due: tokio::time::Instant::now() + delay,
+        });
+    }
+}
+
+async fn sleep_until_due(due: Option<tokio::time::Instant>) {
+    match due {
+        Some(due) => tokio::time::sleep_until(due).await,
+        None => std::future::pending().await,
     }
 }
 
@@ -315,6 +404,99 @@ mod tests {
         assert_eq!(messages[1], "Prometheus worker heartbeat recovered");
         assert!(messages[2].contains("Scope changes 1"));
         assert!(messages[2].contains("partial"));
+        Ok(())
+    }
+
+    struct FlakyPrompts {
+        failures_left: Mutex<u32>,
+        sent: Mutex<Vec<String>>,
+        attempts: Mutex<u32>,
+        pending: Mutex<bool>,
+    }
+
+    impl FlakyPrompts {
+        fn new(failures: u32) -> Self {
+            Self {
+                failures_left: Mutex::new(failures),
+                sent: Mutex::new(Vec::new()),
+                attempts: Mutex::new(0),
+                pending: Mutex::new(true),
+            }
+        }
+    }
+
+    impl PromptTransport for FlakyPrompts {
+        async fn send_prompt(&self, prompt: &ReviewPrompt) -> bool {
+            let (Ok(mut failures), Ok(mut sent), Ok(mut attempts)) = (
+                self.failures_left.lock(),
+                self.sent.lock(),
+                self.attempts.lock(),
+            ) else {
+                return false;
+            };
+            *attempts += 1;
+            if *failures > 0 {
+                *failures -= 1;
+                return false;
+            }
+            sent.push(prompt.approval_id.clone());
+            true
+        }
+
+        fn still_pending(&self, _prompt: &ReviewPrompt, _now: u64) -> bool {
+            self.pending.lock().is_ok_and(|pending| *pending)
+        }
+    }
+
+    fn prompt(id: &str) -> ReviewPrompt {
+        ReviewPrompt {
+            callback_data: format!("approve:{id}"),
+            approval_id: id.to_owned(),
+            operation_hash: "op".to_owned(),
+            expires_at: u64::MAX,
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_prompts_are_retried_until_sent() -> Result<()> {
+        let (sender, receiver) = mpsc::channel(4);
+        sender.try_send(prompt("ap-1"))?;
+        sender.try_send(prompt("ap-2"))?;
+        drop(sender);
+        let transport = FlakyPrompts::new(3);
+        deliver_prompts(receiver, &transport, Duration::from_millis(1)).await;
+        let mut sent = transport.sent.into_inner().map_err(|_| anyhow!("state"))?;
+        sent.sort();
+        assert_eq!(sent, ["ap-1", "ap-2"]);
+        assert_eq!(
+            transport
+                .attempts
+                .into_inner()
+                .map_err(|_| anyhow!("state"))?,
+            5
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn retries_are_bounded_and_stop_once_settled() -> Result<()> {
+        let (sender, receiver) = mpsc::channel(1);
+        sender.try_send(prompt("ap-1"))?;
+        drop(sender);
+        let transport = FlakyPrompts::new(u32::MAX);
+        deliver_prompts(receiver, &transport, Duration::from_millis(1)).await;
+        assert_eq!(
+            *transport.attempts.lock().map_err(|_| anyhow!("state"))?,
+            PROMPT_ATTEMPTS
+        );
+
+        let (sender, receiver) = mpsc::channel(1);
+        sender.try_send(prompt("ap-2"))?;
+        drop(sender);
+        let settled = FlakyPrompts::new(u32::MAX);
+        *settled.pending.lock().map_err(|_| anyhow!("state"))? = false;
+        deliver_prompts(receiver, &settled, Duration::from_millis(1)).await;
+        assert_eq!(*settled.attempts.lock().map_err(|_| anyhow!("state"))?, 0);
         Ok(())
     }
 }
