@@ -261,7 +261,7 @@ fn read_discovery(
         .transpose()
 }
 
-fn read_scope(path: &Path) -> Result<ScopeEngine> {
+pub(crate) fn read_scope(path: &Path) -> Result<ScopeEngine> {
     let document = read_bounded(path, MAX_SCOPE_BYTES)?;
     Ok(ScopeEngine::from_yaml(&document)?)
 }
