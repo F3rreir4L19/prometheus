@@ -1,0 +1,216 @@
+//! `db backup | verify | restore | drill`: online backups and timed restore drills.
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::Instant,
+};
+
+use anyhow::{bail, Context, Result};
+use clap::{Args, Subcommand};
+use serde::Serialize;
+use storage::{
+    check_history, create_backup, manifest_path, open_local, read_manifest, restore_backup,
+    unix_time_seconds, verify_backup, BackupManifest, HistoryReport,
+};
+
+#[derive(Args)]
+pub struct DbArgs {
+    #[command(subcommand)]
+    command: DbCommand,
+}
+
+#[derive(Subcommand)]
+enum DbCommand {
+    /// Take an online snapshot of the database into a backup directory.
+    Backup {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Check a backup file against its manifest.
+    Verify {
+        #[arg(long)]
+        backup: PathBuf,
+    },
+    /// Restore a verified backup to a path that does not exist yet.
+    Restore {
+        #[arg(long)]
+        backup: PathBuf,
+        #[arg(long)]
+        to: PathBuf,
+    },
+    /// Restore the newest backup into a scratch directory and measure RPO and RTO.
+    Drill {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        backups: PathBuf,
+        #[arg(long, default_value_t = 24 * 3600)]
+        rpo_seconds: u64,
+        #[arg(long, default_value_t = 30 * 60)]
+        rto_seconds: u64,
+    },
+}
+
+#[derive(Serialize)]
+struct BackupSummary<'a> {
+    backup: &'a Path,
+    created_at: u64,
+    file_bytes: u64,
+    file_blake3: &'a str,
+    tables: usize,
+    rows: u64,
+}
+
+impl<'a> BackupSummary<'a> {
+    fn new(backup: &'a Path, manifest: &'a BackupManifest) -> Self {
+        Self {
+            backup,
+            created_at: manifest.created_at,
+            file_bytes: manifest.file_bytes,
+            file_blake3: &manifest.file_blake3,
+            tables: manifest.tables.len(),
+            rows: manifest.rows(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct DrillReport<'a> {
+    #[serde(flatten)]
+    backup: BackupSummary<'a>,
+    rpo_seconds: u64,
+    rpo_ok: bool,
+    rto_ms: u64,
+    rto_ok: bool,
+    history: HistoryReport,
+    ok: bool,
+}
+
+pub async fn run(args: DbArgs) -> Result<()> {
+    match args.command {
+        DbCommand::Backup { db, out } => {
+            let backup = backup(&db, &out).await?;
+            let manifest = read_manifest(&backup)?;
+            print(&BackupSummary::new(&backup, &manifest))
+        }
+        DbCommand::Verify { backup } => {
+            let manifest = read_manifest(&backup).context("could not read the manifest")?;
+            verify_backup(&backup, &manifest)
+                .await
+                .context("backup failed verification")?;
+            print(&BackupSummary::new(&backup, &manifest))
+        }
+        DbCommand::Restore { backup, to } => {
+            let manifest = read_manifest(&backup).context("could not read the manifest")?;
+            let report = restore_backup(&backup, &manifest, &to)
+                .await
+                .context("restore refused")?;
+            print(&report)
+        }
+        DbCommand::Drill {
+            db,
+            backups,
+            rpo_seconds,
+            rto_seconds,
+        } => drill(&db, &backups, rpo_seconds, rto_seconds).await,
+    }
+}
+
+async fn backup(db: &Path, out: &Path) -> Result<PathBuf> {
+    if !db.is_file() {
+        bail!("database does not exist");
+    }
+    let pool = open_local(db)
+        .await
+        .context("could not open the database")?;
+    let now = unix_time_seconds()?;
+    let backup = out.join(format!("prometheus-{now}.sqlite"));
+    create_backup(&pool, &backup, unix_time_seconds)
+        .await
+        .context("backup failed")?;
+    pool.close().await;
+    Ok(backup)
+}
+
+/// The newest backup with a readable manifest. Unreadable manifests are skipped, not trusted.
+fn newest(backups: &Path) -> Result<(PathBuf, BackupManifest)> {
+    let mut newest: Option<(PathBuf, BackupManifest)> = None;
+    for entry in fs::read_dir(backups).context("could not list backups")? {
+        let path = entry?.path();
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let Some(backup) = name.strip_suffix(".manifest.json") else {
+            continue;
+        };
+        let backup = backups.join(backup);
+        if manifest_path(&backup) != path {
+            continue;
+        }
+        let Ok(manifest) = read_manifest(&backup) else {
+            continue;
+        };
+        if newest
+            .as_ref()
+            .is_none_or(|(_, current)| manifest.created_at > current.created_at)
+        {
+            newest = Some((backup, manifest));
+        }
+    }
+    newest.context("no backup with a readable manifest")
+}
+
+async fn drill(db: &Path, backups: &Path, rpo_limit: u64, rto_limit: u64) -> Result<()> {
+    let (backup, manifest) = newest(backups)?;
+    let rpo_seconds = unix_time_seconds()?.saturating_sub(manifest.created_at);
+    let scratch = backups.join(format!(
+        ".drill-{}-{}",
+        std::process::id(),
+        unix_time_seconds()?
+    ));
+    fs::create_dir(&scratch).context("could not create the drill directory")?;
+    let started = Instant::now();
+    let result = async {
+        let restored = scratch.join("restored.sqlite");
+        restore_backup(&backup, &manifest, &restored)
+            .await
+            .context("restore refused")?;
+        let history = check_history(db, &restored)
+            .await
+            .context("history check failed")?;
+        // Open as the worker would: WAL, pending migrations, triggers.
+        open_local(&restored)
+            .await
+            .context("restored database does not open")?
+            .close()
+            .await;
+        anyhow::Ok(history)
+    }
+    .await;
+    let rto_ms = u64::try_from(started.elapsed().as_millis())?;
+    fs::remove_dir_all(&scratch).context("could not remove the drill directory")?;
+    let history = result?;
+    let rpo_ok = rpo_seconds <= rpo_limit;
+    let rto_ok = rto_ms <= rto_limit.saturating_mul(1000);
+    print(&DrillReport {
+        backup: BackupSummary::new(&backup, &manifest),
+        rpo_seconds,
+        rpo_ok,
+        rto_ms,
+        rto_ok,
+        history,
+        ok: rpo_ok && rto_ok,
+    })?;
+    if !(rpo_ok && rto_ok) {
+        bail!("drill exceeded the recovery objectives");
+    }
+    Ok(())
+}
+
+fn print(value: &impl Serialize) -> Result<()> {
+    println!("{}", serde_json::to_string(value)?);
+    Ok(())
+}

@@ -12,6 +12,7 @@ use scope_engine::{ScopeEngine, Verdict};
 use serde::Serialize;
 
 mod control;
+mod database;
 mod passive;
 
 #[derive(Parser)]
@@ -43,6 +44,8 @@ enum Command {
     PassiveSync(passive::SyncArgs),
     /// Send periodic signed heartbeats to the control plane.
     Heartbeat(control::HeartbeatArgs),
+    /// Back up, verify and restore the local database, and run timed restore drills.
+    Db(database::DbArgs),
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -99,6 +102,7 @@ async fn main() -> Result<()> {
         Command::PublishScope { scope, db } => passive::publish_scope(&scope, &db).await,
         Command::PassiveSync(args) => passive::sync(args).await,
         Command::Heartbeat(args) => control::heartbeat(args).await,
+        Command::Db(args) => database::run(args).await,
     }
 }
 

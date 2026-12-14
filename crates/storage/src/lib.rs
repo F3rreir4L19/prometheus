@@ -1,9 +1,15 @@
 //! SQLite metadata and append-only audit. Database files must be on a local filesystem.
 
+mod backup;
 mod passive;
 mod passive_admission;
 mod publication;
 
+pub use backup::{
+    check_history, create_backup, manifest_path, read_manifest, restore_backup, verify_backup,
+    BackupFault, BackupManifest, HistoryReport, MigrationEntry, RestoreReport, TableDigest,
+    BACKUP_FORMAT,
+};
 pub use passive::{
     last_collector_observed_at, record_collector_run, record_passive_run, replay_collector_run,
     LiveRunAudit, LiveRunProvenance, LiveRunReplay, LiveTool, PassiveRunInput, PassiveRunResult,
@@ -67,6 +73,14 @@ pub enum StorageError {
     InvalidCollector,
     #[error("could not encode or decode storage metadata")]
     Metadata,
+    #[error("backup or restore target already exists")]
+    BackupTargetExists,
+    #[error("backup paths must be valid UTF-8 file names")]
+    BackupPath,
+    #[error("backup file I/O failed")]
+    Io(#[from] std::io::Error),
+    #[error("backup failed verification: {0:?}")]
+    InvalidBackup(BackupFault),
 }
 
 impl From<serde_json::Error> for StorageError {

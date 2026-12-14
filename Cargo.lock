@@ -2675,6 +2675,7 @@ dependencies = [
  "anyhow",
  "blake3",
  "domain",
+ "futures-util",
  "scope-engine",
  "serde",
  "serde_json",
