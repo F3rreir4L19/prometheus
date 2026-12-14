@@ -38,6 +38,8 @@ pub enum FindingFault {
     StaleSnapshot,
     /// Report steps need the newest draft of the candidate, sealed (ADR 0013).
     ReportGate,
+    /// A reviewer judged the candidate invalid, which closes it (ADR 0015).
+    JudgedInvalid,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -154,7 +156,7 @@ fn refuse<T>(fault: FindingFault) -> Result<T, StorageError> {
     Err(StorageError::Finding(fault))
 }
 
-fn identifier(text: &str) -> bool {
+pub(crate) fn identifier(text: &str) -> bool {
     (1..=64).contains(&text.len())
         && text
             .bytes()
@@ -450,6 +452,17 @@ async fn plan(
     let (program, from) = candidate_row(connection, candidate_id).await?;
     if from.transition(to).is_err() {
         return refuse(FindingFault::NotAllowed);
+    }
+    let rejected: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM human_verdicts WHERE candidate_id = ? AND verdict = 'invalid'
+         )",
+    )
+    .bind(candidate_id)
+    .fetch_one(&mut *connection)
+    .await?;
+    if rejected {
+        return refuse(FindingFault::JudgedInvalid);
     }
     let (digest, sources, evidence_ids) = evidence_set(connection, candidate_id).await?;
     let report = if report_step(to) {

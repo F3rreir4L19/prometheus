@@ -1,5 +1,6 @@
 //! SQLite metadata and append-only audit. Database files must be on a local filesystem.
 
+mod calibration;
 mod findings;
 mod metrics;
 mod passive;
@@ -7,6 +8,11 @@ mod passive_admission;
 mod publication;
 mod reports;
 
+pub use calibration::{
+    calibration_report, record_disposition, record_verdict, AnalyzerCalibration, CalibrationFault,
+    CalibrationReport, Disposition, DispositionRow, Rate, RecordedDisposition, RecordedVerdict,
+    Verdict, MIN_CALIBRATION_SAMPLE,
+};
 pub use findings::{
     advance_candidate, attach_evidence, correlate_candidate, needs_approval, open_candidate,
     plan_transition, state_label, AttachedEvidence, CandidateInput, CandidateTransition,
@@ -89,6 +95,8 @@ pub enum StorageError {
     Finding(FindingFault),
     #[error("report draft refused: {0:?}")]
     Report(ReportFault),
+    #[error("calibration record refused: {0:?}")]
+    Calibration(CalibrationFault),
     #[error("metrics window must be 1 to 365 days")]
     InvalidWindow,
 }

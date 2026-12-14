@@ -5,7 +5,11 @@
 use serde::Serialize;
 use sqlx::SqlitePool;
 
-use crate::{findings::parse_state, StorageError};
+use crate::{
+    calibration::{analyzer_calibration, AnalyzerCalibration},
+    findings::parse_state,
+    StorageError,
+};
 use domain::TriageState;
 
 pub const MAX_WINDOW_DAYS: u32 = 365;
@@ -28,8 +32,10 @@ pub struct ProgramMetrics {
     pub candidates: u64,
     /// Candidates citing at least two independent sources.
     pub corroborated: u64,
-    /// Candidate counts in triage order, every state listed.
+    /// Open candidate counts in triage order, every state listed. Candidates a reviewer judged
+    /// invalid are closed and counted in `closed_invalid` instead.
     pub states: Vec<StateCount>,
+    pub closed_invalid: u64,
     pub review_backlog: u64,
     /// How long the oldest candidate has waited in `human_review_required`.
     pub oldest_review_wait_seconds: Option<u64>,
@@ -81,6 +87,8 @@ pub struct DashboardMetrics {
     /// Model calls in the window, per currency. Calls without a currency are listed under "".
     pub model_spend: Vec<ModelSpend>,
     pub database: DatabaseMetrics,
+    /// Every analyzer compared with the human verdicts, all time (ADR 0015).
+    pub calibration: Vec<AnalyzerCalibration>,
 }
 
 const STATES: [TriageState; 7] = [
@@ -146,7 +154,12 @@ pub async fn dashboard_metrics(
         .fetch_one(&mut *tx)
         .await?;
         let rows: Vec<(String, i64)> = sqlx::query_as(
-            "SELECT state, COUNT(*) FROM candidate_findings WHERE program_id = ? GROUP BY state",
+            "SELECT state, COUNT(*) FROM candidate_findings c
+             WHERE program_id = ? AND NOT EXISTS (
+                 SELECT 1 FROM human_verdicts v
+                 WHERE v.candidate_id = c.id AND v.verdict = 'invalid'
+             )
+             GROUP BY state",
         )
         .bind(&program_id)
         .fetch_all(&mut *tx)
@@ -172,13 +185,24 @@ pub async fn dashboard_metrics(
             "SELECT ?2 - MIN(t.transitioned_at) FROM candidate_transitions t
              JOIN candidate_findings c ON c.id = t.candidate_id
              WHERE c.program_id = ?1 AND c.state = 'human_review_required'
-                 AND t.to_state = 'human_review_required'",
+                 AND t.to_state = 'human_review_required'
+                 AND NOT EXISTS (
+                     SELECT 1 FROM human_verdicts v
+                     WHERE v.candidate_id = c.id AND v.verdict = 'invalid'
+                 )",
         )
         .bind(&program_id)
         .bind(now_sql)
         .fetch_one(&mut *tx)
         .await?;
+        let closed_invalid: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM human_verdicts WHERE program_id = ? AND verdict = 'invalid'",
+        )
+        .bind(&program_id)
+        .fetch_one(&mut *tx)
+        .await?;
         programs.push(ProgramMetrics {
+            closed_invalid: count(closed_invalid)?,
             scope_active: head.is_some_and(|(from, until)| (from..until).contains(&now_sql)),
             scope_expires_at: head.map(|(_, until)| count(until)).transpose()?,
             assets: count(assets)?,
@@ -268,6 +292,7 @@ pub async fn dashboard_metrics(
     )
     .fetch_one(&mut *tx)
     .await?;
+    let calibration = analyzer_calibration(&mut tx, None).await?;
     tx.commit().await?;
 
     Ok(DashboardMetrics {
@@ -287,5 +312,6 @@ pub async fn dashboard_metrics(
             bytes: count(pages.saturating_mul(page_size))?,
             free_bytes: count(free.saturating_mul(page_size))?,
         },
+        calibration,
     })
 }

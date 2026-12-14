@@ -11,6 +11,7 @@ use domain::{Action, Decision};
 use scope_engine::{ScopeEngine, Verdict};
 use serde::Serialize;
 
+mod calibration;
 mod control;
 mod dashboard;
 mod finding;
@@ -52,6 +53,8 @@ enum Command {
     Report(report::ReportArgs),
     /// Write the operator dashboard: aggregated figures only, as static HTML or JSON.
     Dashboard(dashboard::DashboardArgs),
+    /// Compare analysis dispositions with human verdicts (ADR 0015).
+    Calibration(calibration::CalibrationArgs),
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -111,6 +114,7 @@ async fn main() -> Result<()> {
         Command::Finding(args) => finding::run(args).await,
         Command::Report(args) => report::run(args).await,
         Command::Dashboard(args) => dashboard::run(args).await,
+        Command::Calibration(args) => calibration::run(args).await,
     }
 }
 
