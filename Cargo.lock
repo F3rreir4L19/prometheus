@@ -2762,6 +2762,7 @@ dependencies = [
  "anyhow",
  "blake3",
  "domain",
+ "intel",
  "scope-engine",
  "serde",
  "serde_json",

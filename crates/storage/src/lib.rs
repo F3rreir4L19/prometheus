@@ -4,6 +4,7 @@ mod clusters;
 mod passive;
 mod passive_admission;
 mod publication;
+mod triage;
 mod web;
 
 pub use clusters::{
@@ -19,6 +20,7 @@ pub use passive_admission::{
     admit_passive_collection, defer_passive_provider, finish_passive_dispatch, PassiveRateTime,
 };
 pub use publication::publish_reviewed_scope;
+pub use triage::{triage_candidate, HoldReason, TriageConfig, TriageOutcome};
 pub use web::{record_web_run, WebRunAudit, WebRunInput, MAX_WEB_ENDPOINTS};
 
 use std::{
