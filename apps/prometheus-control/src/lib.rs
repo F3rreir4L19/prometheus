@@ -2,11 +2,18 @@
 
 mod control;
 mod notifications;
+mod review;
 
 use axum::{http::StatusCode, routing::get, Router};
 
 pub use control::{ControlPlane, ControlSettingsError};
-pub use notifications::{drain_notifications, Notice, NoticeReceivers, Telegram};
+pub use notifications::{
+    drain_notifications, drain_review_prompts, Notice, NoticeReceivers, Telegram,
+};
+pub use review::{
+    parse_reviewers, CallbackError, Delivery, RegisterError, ReviewDesk, ReviewPrompt,
+    ReviewSettingsError, WorkerReviewClient,
+};
 
 pub fn health_router() -> Router {
     Router::new().route("/healthz", get(|| async { StatusCode::OK }))

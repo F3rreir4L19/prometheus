@@ -1704,10 +1704,12 @@ dependencies = [
  "domain",
  "reqwest",
  "serde_json",
+ "sha2",
  "teloxide",
  "thiserror",
  "tokio",
  "tower",
+ "url",
 ]
 
 [[package]]
