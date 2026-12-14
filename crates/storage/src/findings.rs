@@ -217,14 +217,10 @@ pub async fn open_candidate(
     input: CandidateInput<'_>,
     clock: impl Fn() -> Result<u64, StorageError>,
 ) -> Result<OpenedCandidate, StorageError> {
-    if ![
-        input.program_id,
-        input.asset_kind,
-        input.finding_type,
-        input.triage_version,
-    ]
-    .iter()
-    .all(|field| identifier(field))
+    if !scope_engine::valid_id(input.program_id)
+        || ![input.asset_kind, input.finding_type, input.triage_version]
+            .iter()
+            .all(|field| identifier(field))
         || input.asset_key.is_empty()
         || input.asset_key.len() > 2_048
     {
@@ -379,7 +375,7 @@ pub async fn attach_evidence(
 async fn evidence_set(
     connection: &mut SqliteConnection,
     candidate_id: &str,
-) -> Result<(String, usize), StorageError> {
+) -> Result<(String, usize, Vec<String>), StorageError> {
     let rows: Vec<(String, String)> =
         sqlx::query_as("SELECT id, provenance FROM evidences WHERE candidate_id = ? ORDER BY id")
             .bind(candidate_id)
@@ -391,7 +387,12 @@ async fn evidence_set(
         .map(|(_, source)| source.as_str())
         .collect::<std::collections::BTreeSet<_>>()
         .len();
-    Ok((stable_id("evidence-set", &ids), sources))
+    let digest = stable_id("evidence-set", &ids);
+    Ok((
+        digest,
+        sources,
+        rows.into_iter().map(|(id, _)| id).collect(),
+    ))
 }
 
 fn operation_hash(candidate_id: &str, from: TriageState, to: TriageState, digest: &str) -> String {
@@ -401,16 +402,23 @@ fn operation_hash(candidate_id: &str, from: TriageState, to: TriageState, digest
     )
 }
 
+struct Plan {
+    program: String,
+    transition: CandidateTransition,
+    sources: usize,
+    evidence_ids: Vec<String>,
+}
+
 async fn plan(
     connection: &mut SqliteConnection,
     candidate_id: &str,
     to: TriageState,
-) -> Result<(String, CandidateTransition, usize), StorageError> {
+) -> Result<Plan, StorageError> {
     let (program, from) = candidate_row(connection, candidate_id).await?;
     if from.transition(to).is_err() {
         return refuse(FindingFault::NotAllowed);
     }
-    let (digest, sources) = evidence_set(connection, candidate_id).await?;
+    let (digest, sources, evidence_ids) = evidence_set(connection, candidate_id).await?;
     let transition = CandidateTransition {
         candidate_id: candidate_id.to_owned(),
         from,
@@ -419,17 +427,68 @@ async fn plan(
         evidence_digest: digest,
         needs_approval: needs_approval(to),
     };
-    Ok((program, transition, sources))
+    Ok(Plan {
+        program,
+        transition,
+        sources,
+        evidence_ids,
+    })
 }
 
-/// Describe the next step without taking it: the operation hash is what a reviewer approves.
+/// Record the operation under its hash with its exact evidence set, once. The hash covers every
+/// field, so an existing row with the same ID describes the same operation.
+async fn record_operation(
+    connection: &mut SqliteConnection,
+    plan: &Plan,
+    now: i64,
+) -> Result<(), StorageError> {
+    let transition = &plan.transition;
+    let inserted = sqlx::query(
+        "INSERT INTO candidate_operations (
+             id, program_id, candidate_id, from_state, to_state, evidence_digest,
+             evidence_count, planned_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(&transition.operation_hash)
+    .bind(&plan.program)
+    .bind(&transition.candidate_id)
+    .bind(state_label(transition.from))
+    .bind(state_label(transition.to))
+    .bind(&transition.evidence_digest)
+    .bind(i64::try_from(plan.evidence_ids.len())?)
+    .bind(now)
+    .execute(&mut *connection)
+    .await?
+    .rows_affected();
+    if inserted == 1 {
+        for evidence_id in &plan.evidence_ids {
+            sqlx::query(
+                "INSERT INTO candidate_operation_evidences (operation_id, evidence_id)
+                 VALUES (?, ?)",
+            )
+            .bind(&transition.operation_hash)
+            .bind(evidence_id)
+            .execute(&mut *connection)
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+/// Record the next step without taking it. The operation hash is what a reviewer approves, and
+/// an approval only counts if it was issued after the operation was recorded.
 pub async fn plan_transition(
     pool: &SqlitePool,
     candidate_id: &str,
     to: TriageState,
+    clock: impl Fn() -> Result<u64, StorageError>,
 ) -> Result<CandidateTransition, StorageError> {
-    let mut connection = pool.acquire().await?;
-    Ok(plan(&mut connection, candidate_id, to).await?.1)
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let now = i64::try_from(clock()?)?;
+    let plan = plan(&mut tx, candidate_id, to).await?;
+    record_operation(&mut tx, &plan, now).await?;
+    tx.commit().await?;
+    Ok(plan.transition)
 }
 
 /// Take one step. Machine steps need their gate to hold; human steps need `approval_id` to name
@@ -443,7 +502,8 @@ pub async fn advance_candidate(
 ) -> Result<CandidateTransition, StorageError> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let now = i64::try_from(clock()?)?;
-    let (program, transition, sources) = plan(&mut tx, candidate_id, to).await?;
+    let planned = plan(&mut tx, candidate_id, to).await?;
+    let (program, transition, sources) = (&planned.program, &planned.transition, planned.sources);
     match (transition.needs_approval, approval_id) {
         (true, None) => return refuse(FindingFault::ApprovalRequired),
         (false, Some(_)) => return refuse(FindingFault::ApprovalNotAccepted),
@@ -455,8 +515,9 @@ pub async fn advance_candidate(
     if to == TriageState::EvidenceComplete && sources < MIN_INDEPENDENT_SOURCES {
         return refuse(FindingFault::InsufficientSources);
     }
-    if let Some(approval_id) = approval_id {
-        check_approval(&mut tx, &program, &transition, approval_id, now).await?;
+    match approval_id {
+        Some(approval_id) => check_approval(&mut tx, program, transition, approval_id, now).await?,
+        None => record_operation(&mut tx, &planned, now).await?,
     }
     let id = stable_id(
         "candidate-step",
@@ -469,7 +530,7 @@ pub async fn advance_candidate(
          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
-    .bind(&program)
+    .bind(program)
     .bind(candidate_id)
     .bind(state_label(transition.from))
     .bind(state_label(to))
@@ -484,6 +545,7 @@ pub async fn advance_candidate(
         .bind(candidate_id)
         .execute(&mut *tx)
         .await?;
+    let transition = planned.transition;
     tx.commit().await?;
     Ok(transition)
 }
@@ -495,9 +557,12 @@ async fn check_approval(
     approval_id: &str,
     now: i64,
 ) -> Result<(), StorageError> {
+    // The approval must be for an operation recorded before it was issued.
     let approval: Option<(String, String, String, Option<i64>)> = sqlx::query_as(
         "SELECT a.state, a.operation_hash, a.scope_snapshot_id, a.consumed_at
-         FROM approvals a JOIN reviews r ON r.id = a.review_id AND r.program_id = a.program_id
+         FROM approvals a
+         JOIN reviews r ON r.id = a.review_id AND r.program_id = a.program_id
+         JOIN candidate_operations o ON o.id = a.operation_hash AND o.planned_at <= a.issued_at
          WHERE a.id = ? AND a.program_id = ? AND r.candidate_id = ?",
     )
     .bind(approval_id)
@@ -554,7 +619,7 @@ pub async fn correlate_candidate(
     let Some((program_id, asset_id, finding_type, state)) = row else {
         return refuse(FindingFault::UnknownCandidate);
     };
-    let (evidence_digest, independent_sources) =
+    let (evidence_digest, independent_sources, _) =
         evidence_set(&mut connection, candidate_id).await?;
 
     let cited: Vec<(String, String, i64)> = sqlx::query_as(

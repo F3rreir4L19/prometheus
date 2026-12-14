@@ -190,6 +190,16 @@ async fn approval(
     operation_hash: &str,
     state: Approval,
 ) -> anyhow::Result<String> {
+    approval_at(pool, candidate, operation_hash, state, NOW as i64).await
+}
+
+async fn approval_at(
+    pool: &SqlitePool,
+    candidate: &str,
+    operation_hash: &str,
+    state: Approval,
+    issued_at: i64,
+) -> anyhow::Result<String> {
     let snapshot = active_snapshot_id(pool, &ProgramId("lab".to_owned()), NOW)
         .await?
         .ok_or_else(|| anyhow::anyhow!("no active scope"))?;
@@ -218,13 +228,13 @@ async fn approval(
     .bind(&snapshot.0)
     .bind(operation_hash)
     .bind(format!("nonce-{n}"))
-    .bind(NOW as i64 - 5)
+    .bind(issued_at)
     .bind(NOW as i64 + 60)
     .execute(pool)
     .await?;
     if state == Approval::Consumed {
         sqlx::query("UPDATE approvals SET state = 'consumed', consumed_at = ? WHERE id = ?")
-            .bind(NOW as i64 - 1)
+            .bind(issued_at)
             .bind(&id)
             .execute(pool)
             .await?;
@@ -250,7 +260,7 @@ async fn one_collector_never_completes_the_evidence() -> anyhow::Result<()> {
         FindingFault::InsufficientSources
     );
     // The database refuses the step even when the check is skipped.
-    let plan = plan_transition(&pool, &candidate, EvidenceComplete).await?;
+    let plan = plan_transition(&pool, &candidate, EvidenceComplete, clock).await?;
     let forced = sqlx::query(
         "INSERT INTO candidate_transitions (
              id, program_id, candidate_id, from_state, to_state, evidence_digest,
@@ -324,7 +334,7 @@ async fn human_steps_need_a_consumed_approval_for_that_exact_step() -> anyhow::R
     let pool = lab("lab").await?;
     let candidate = reviewable(&pool).await?;
 
-    let plan = plan_transition(&pool, &candidate, ApprovedForValidation).await?;
+    let plan = plan_transition(&pool, &candidate, ApprovedForValidation, clock).await?;
     assert!(plan.needs_approval);
     assert_eq!(
         fault(advance_candidate(&pool, &candidate, ApprovedForValidation, None, clock).await),
@@ -344,7 +354,7 @@ async fn human_steps_need_a_consumed_approval_for_that_exact_step() -> anyhow::R
         ),
         FindingFault::ApprovalMismatch
     );
-    let other_step = plan_transition(&pool, &candidate, HumanReviewRequired).await;
+    let other_step = plan_transition(&pool, &candidate, HumanReviewRequired, clock).await;
     assert_eq!(fault(other_step), FindingFault::NotAllowed);
     let wrong = approval(&pool, &candidate, &"f".repeat(64), Approval::Consumed).await?;
     assert_eq!(
@@ -376,7 +386,7 @@ async fn human_steps_need_a_consumed_approval_for_that_exact_step() -> anyhow::R
         fault(advance_candidate(&pool, &candidate, HumanValidated, Some(&good), clock).await),
         FindingFault::ApprovalMismatch
     );
-    let next = plan_transition(&pool, &candidate, HumanValidated).await?;
+    let next = plan_transition(&pool, &candidate, HumanValidated, clock).await?;
     let validated = approval(&pool, &candidate, &next.operation_hash, Approval::Consumed).await?;
     advance_candidate(&pool, &candidate, HumanValidated, Some(&validated), clock).await?;
 
@@ -407,7 +417,7 @@ async fn machine_steps_refuse_an_approval() -> anyhow::Result<()> {
     let katana = observe(&pool, "lab", "a.example.test", "katana", 20).await?;
     attach_evidence(&pool, cite(&candidate, &local, BLOB_A)).await?;
     attach_evidence(&pool, cite(&candidate, &katana, BLOB_B)).await?;
-    let plan = plan_transition(&pool, &candidate, EvidenceComplete).await?;
+    let plan = plan_transition(&pool, &candidate, EvidenceComplete, clock).await?;
     let approval = approval(&pool, &candidate, &plan.operation_hash, Approval::Consumed).await?;
     assert_eq!(
         fault(advance_candidate(&pool, &candidate, EvidenceComplete, Some(&approval), clock).await),
@@ -420,13 +430,13 @@ async fn machine_steps_refuse_an_approval() -> anyhow::Result<()> {
 async fn new_evidence_or_a_new_scope_revision_voids_the_approval() -> anyhow::Result<()> {
     let pool = lab("lab").await?;
     let candidate = reviewable(&pool).await?;
-    let plan = plan_transition(&pool, &candidate, ApprovedForValidation).await?;
+    let plan = plan_transition(&pool, &candidate, ApprovedForValidation, clock).await?;
     let approved = approval(&pool, &candidate, &plan.operation_hash, Approval::Consumed).await?;
 
     // Evidence that arrives after the reviewer approved changes the operation.
     let har_seen = observe(&pool, "lab", "a.example.test", "har", 25).await?;
     attach_evidence(&pool, cite(&candidate, &har_seen, BLOB_A)).await?;
-    let replanned = plan_transition(&pool, &candidate, ApprovedForValidation).await?;
+    let replanned = plan_transition(&pool, &candidate, ApprovedForValidation, clock).await?;
     assert_ne!(replanned.operation_hash, plan.operation_hash);
     assert_eq!(
         fault(
@@ -493,7 +503,9 @@ async fn new_evidence_or_a_new_scope_revision_voids_the_approval() -> anyhow::Re
 #[tokio::test]
 async fn opening_and_citing_are_idempotent_and_bounded_to_the_program() -> anyhow::Result<()> {
     let pool = lab("lab").await?;
-    add_program(&pool, "other").await?;
+    add_program(&pool, "Other_Program").await?;
+    // Program IDs follow the scope contract, which allows capitals and underscores.
+    open(&pool, "Other_Program", "a.example.test").await?;
     let first = open_candidate(
         &pool,
         CandidateInput {
@@ -531,7 +543,12 @@ async fn opening_and_citing_are_idempotent_and_bounded_to_the_program() -> anyho
             FindingFault::UnknownAsset,
         ),
         ("lab", "a.example.test", "Host", FindingFault::InvalidInput),
-        ("LAB", "a.example.test", "host", FindingFault::InvalidInput),
+        (
+            "lab inventory",
+            "a.example.test",
+            "host",
+            FindingFault::InvalidInput,
+        ),
     ] {
         let opened = open_candidate(
             &pool,
@@ -563,7 +580,8 @@ async fn opening_and_citing_are_idempotent_and_bounded_to_the_program() -> anyho
         fault(attach_evidence(&pool, changed).await),
         FindingFault::EvidenceCollision
     );
-    let foreign = observation_of(&pool, "other", "a.example.test", "local_inventory").await?;
+    let foreign =
+        observation_of(&pool, "Other_Program", "a.example.test", "local_inventory").await?;
     assert_eq!(
         fault(attach_evidence(&pool, cite(&candidate, &foreign, BLOB_A)).await),
         FindingFault::UnknownObservation
@@ -656,5 +674,161 @@ async fn direct_writes_cannot_bypass_the_rules() -> anyhow::Result<()> {
     let report = correlate_candidate(&pool, &candidate).await?;
     assert_eq!(report.state, HumanReviewRequired);
     assert_eq!(report.independent_sources, 2);
+    Ok(())
+}
+
+async fn force_step(
+    pool: &SqlitePool,
+    candidate: &str,
+    (from, to): (&str, &str),
+    digest: &str,
+    hash: &str,
+    approval: Option<&str>,
+    at: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO candidate_transitions (
+             id, program_id, candidate_id, from_state, to_state, evidence_digest,
+             operation_hash, approval_id, transitioned_at
+         ) VALUES ('forced', 'lab', ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(candidate)
+    .bind(from)
+    .bind(to)
+    .bind(digest)
+    .bind(hash)
+    .bind(approval)
+    .bind(at)
+    .execute(pool)
+    .await
+    .map(|_| ())
+}
+
+#[tokio::test]
+async fn the_database_binds_approvals_to_the_recorded_operation() -> anyhow::Result<()> {
+    let pool = lab("lab").await?;
+    let candidate = reviewable(&pool).await?;
+    let review = "human_review_required";
+    let approve = "approved_for_validation";
+
+    // An approval issued before its operation was recorded does not count.
+    let early = plan_transition(&pool, &candidate, ApprovedForValidation, clock).await?;
+    let issued_first = approval_at(
+        &pool,
+        &candidate,
+        &early.operation_hash,
+        Approval::Consumed,
+        NOW as i64 - 10,
+    )
+    .await?;
+    assert_eq!(
+        fault(
+            advance_candidate(
+                &pool,
+                &candidate,
+                ApprovedForValidation,
+                Some(&issued_first),
+                clock
+            )
+            .await
+        ),
+        FindingFault::ApprovalMismatch
+    );
+    assert!(
+        force_step(
+            &pool,
+            &candidate,
+            (review, approve),
+            &early.evidence_digest,
+            &early.operation_hash,
+            Some(&issued_first),
+            NOW as i64,
+        )
+        .await
+        .is_err(),
+        "an approval issued before its operation was accepted"
+    );
+
+    // The approved hash cannot be carried by a step that is not its operation.
+    let approved = approval(&pool, &candidate, &early.operation_hash, Approval::Consumed).await?;
+    let skipped = force_step(
+        &pool,
+        &candidate,
+        ("approved_for_validation", "human_validated"),
+        &early.evidence_digest,
+        &early.operation_hash,
+        Some(&approved),
+        NOW as i64,
+    )
+    .await;
+    assert!(
+        skipped.is_err(),
+        "a hash moved to another step was accepted"
+    );
+    // A made-up hash names no recorded operation.
+    assert!(force_step(
+        &pool,
+        &candidate,
+        (review, approve),
+        &early.evidence_digest,
+        &"e".repeat(64),
+        Some(&approved),
+        NOW as i64,
+    )
+    .await
+    .is_err());
+
+    // After new evidence, the old hash no longer describes the candidate.
+    let har_seen = observe(&pool, "lab", "a.example.test", "har", 25).await?;
+    attach_evidence(&pool, cite(&candidate, &har_seen, BLOB_A)).await?;
+    assert!(
+        force_step(
+            &pool,
+            &candidate,
+            (review, approve),
+            &early.evidence_digest,
+            &early.operation_hash,
+            Some(&approved),
+            NOW as i64,
+        )
+        .await
+        .is_err(),
+        "a hash over an older evidence set was accepted"
+    );
+
+    // An expired head refuses the step even when every hash matches.
+    let current = plan_transition(&pool, &candidate, ApprovedForValidation, clock).await?;
+    let fresh = approval(
+        &pool,
+        &candidate,
+        &current.operation_hash,
+        Approval::Consumed,
+    )
+    .await?;
+    assert!(
+        force_step(
+            &pool,
+            &candidate,
+            (review, approve),
+            &current.evidence_digest,
+            &current.operation_hash,
+            Some(&fresh),
+            150,
+        )
+        .await
+        .is_err(),
+        "a step after the head expired was accepted"
+    );
+    // The same write inside the window is the one that goes through.
+    force_step(
+        &pool,
+        &candidate,
+        (review, approve),
+        &current.evidence_digest,
+        &current.operation_hash,
+        Some(&fresh),
+        NOW as i64,
+    )
+    .await?;
     Ok(())
 }

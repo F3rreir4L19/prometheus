@@ -207,7 +207,8 @@ pub fn canonicalize_domain(input: &str) -> Option<String> {
     }
 }
 
-fn valid_id(id: &str) -> bool {
+/// The identifier contract for snapshot and program IDs.
+pub fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
         && id

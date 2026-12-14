@@ -59,7 +59,8 @@ enum FindingCommand {
         #[arg(long)]
         candidate: String,
     },
-    /// Describe a step and the operation hash a reviewer would approve.
+    /// Record a step and the operation hash a reviewer approves. Approvals issued before the
+    /// step was planned do not count.
     Plan {
         #[arg(long)]
         db: PathBuf,
@@ -186,7 +187,7 @@ pub async fn run(args: FindingArgs) -> Result<()> {
         }
         FindingCommand::Plan { db, candidate, to } => {
             let pool = existing(&db).await?;
-            print(&plan_transition(&pool, &candidate, to.into()).await?)
+            print(&plan_transition(&pool, &candidate, to.into(), unix_time_seconds).await?)
         }
         FindingCommand::Advance {
             db,
