@@ -3,9 +3,9 @@ mod support;
 use domain::TriageState::{self, *};
 use sqlx::SqlitePool;
 use storage::{
-    advance_candidate, attach_evidence, calibration_report, open_candidate, plan_transition,
-    record_disposition, record_verdict, CalibrationFault, CandidateInput, Disposition,
-    FindingFault, Rate, StorageError, Verdict,
+    advance_candidate, attach_evidence, calibration_report, dashboard_metrics, open_candidate,
+    plan_transition, record_disposition, record_verdict, CalibrationFault, CandidateInput,
+    Disposition, FindingFault, Rate, StorageError, Verdict,
 };
 use support::*;
 
@@ -310,5 +310,24 @@ async fn the_database_keeps_the_order_and_the_record() -> anyhow::Result<()> {
         .await,
         "before the human verdict",
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_closed_candidate_leaves_the_review_queue() -> anyhow::Result<()> {
+    let pool = lab("lab").await?;
+    let candidate = reviewable(&pool).await?;
+    let before = dashboard_metrics(&pool, 1_000, 7).await?;
+    assert_eq!(before.programs[0].review_backlog, 1);
+    assert!(before.programs[0].oldest_review_wait_seconds.is_some());
+
+    record_verdict(&pool, &candidate, "reviewer-1", Verdict::Invalid, clock).await?;
+    let after = dashboard_metrics(&pool, 1_000, 7).await?;
+    let program = &after.programs[0];
+    assert_eq!(program.review_backlog, 0);
+    assert_eq!(program.oldest_review_wait_seconds, None);
+    assert_eq!(program.closed_invalid, 1);
+    assert!(program.states.iter().all(|state| state.count == 0));
+    assert_eq!(program.candidates, 1, "the candidate still exists");
     Ok(())
 }

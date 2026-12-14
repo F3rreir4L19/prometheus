@@ -10,7 +10,7 @@ O M7 pede calibração da análise. A triagem (regras ou um perfil de modelo, AD
 2. **Veredito humano fechado.** `human_verdicts` guarda um veredito por candidato, `valid` ou `invalid`, com a identidade do revisor. Não há campo livre, então nenhum texto, host ou segredo entra por aqui.
    - `valid` exige a transição `human_validated` já registrada, que por sua vez exigiu aprovação consumida, snapshot vigente e hash da operação (ADR 0012). O veredito não cria autoridade nova: ele só rotula uma validação que já passou pelo portão.
    - `invalid` é recusado depois da validação humana, porque contradiria uma aprovação já consumida.
-   - Um veredito `invalid` fecha o candidato. Nenhum passo seguinte, humano ou de máquina, é aceito, no Rust (`FindingFault::JudgedInvalid`) e por trigger. Bloquear é a direção segura.
+   - Um veredito `invalid` fecha o candidato. Nenhum passo seguinte, humano ou de máquina, é aceito, no Rust (`FindingFault::JudgedInvalid`) e por trigger. Bloquear é a direção segura. O candidato fechado sai da fila de revisão e do funil do painel, e aparece numa contagem própria de fechados.
 3. **Só acréscimo.** As duas tabelas recusam UPDATE e DELETE.
 4. **Relatório em contagens.** `calibration_report` e `prometheus-worker calibration report` devolvem, por analisador:
    - a matriz disposição × veredito, com os pendentes;

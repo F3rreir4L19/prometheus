@@ -468,7 +468,11 @@ pub fn render(metrics: &DashboardMetrics) -> String {
             number(*count)
         );
     }
-    html.push_str("</tbody></table></div></details></section>");
+    let _ = write!(
+        html,
+        "</tbody></table></div></details><p class=\"note\">{} fechado(s) como inválido(s) na revisão, fora do funil.</p></section>",
+        number(sum(|p| p.closed_invalid))
+    );
 
     html.push_str(
         "<section class=\"card\"><h2>Programas</h2><div class=\"scroll\"><table><thead><tr>\
