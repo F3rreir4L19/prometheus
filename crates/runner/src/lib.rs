@@ -1,9 +1,11 @@
 //! Resource contracts and supervised replay of recorded fixtures.
 
 mod crtsh;
+mod model;
 mod passive;
 mod rate;
 pub use crtsh::CrtshCollector;
+pub use model::{HttpModelClient, ModelSetupError};
 pub use passive::{
     CollectedCandidates, CollectionError, CollectionGate, PassiveCollector, PassiveRequest,
     SubfinderPin, ToolManifest, SUBFINDER_CONTRACT_VERSION,

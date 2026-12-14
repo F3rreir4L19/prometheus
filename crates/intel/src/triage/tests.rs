@@ -151,3 +151,17 @@ fn costs_round_up_and_reservations_cover_the_output_ceiling() {
     let prompt = build_prompt(&request());
     assert!(profile.reservation_tokens(&prompt) > 300);
 }
+
+#[test]
+fn provider_schema_is_closed_and_matches_the_validator() {
+    let schema = provider_schema();
+    assert_eq!(schema["additionalProperties"], false);
+    assert_eq!(schema["required"].as_array().map(Vec::len), Some(3));
+    let enum_values = schema["properties"]["disposition"]["enum"].to_string();
+    for disposition in ["dismiss", "needs_evidence", "needs_human_review"] {
+        let output =
+            format!(r#"{{"asset_id":"asset-1","evidence_ids":[],"disposition":"{disposition}"}}"#);
+        assert!(validate_output(output.as_bytes(), &request()).is_ok());
+        assert!(enum_values.contains(disposition));
+    }
+}
