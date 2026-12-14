@@ -23,7 +23,7 @@ use storage::{
     ReviewerAllowlist,
 };
 
-use crate::{control::ControlSender, passive::read_bounded};
+use crate::{control::ControlSender, database, passive::read_bounded};
 
 /// A confirmation older or newer than this is refused before touching the database.
 const MAX_CONFIRMATION_SKEW_SECONDS: u64 = 120;
@@ -158,7 +158,10 @@ async fn apply(api: &ReviewApi, raw: &[u8]) -> Result<(StatusCode, Value)> {
         &api.reviewers,
         unix_time_seconds,
     )
-    .await?;
+    .await
+    .map_err(anyhow::Error::from);
+    database::track_on(&api.pool, "approval-confirm", &result).await;
+    let result = result?;
     Ok(match result {
         Ok(consumed) => (
             StatusCode::OK,
@@ -193,7 +196,10 @@ pub async fn run(args: ApprovalArgs) -> Result<()> {
                 },
                 unix_time_seconds,
             )
-            .await?;
+            .await
+            .map_err(anyhow::Error::from);
+            database::track_on(&pool, "approval-issue", &ticket).await;
+            let ticket = ticket?;
             if let Some(sender) = sender {
                 sender
                     .review_requested(ApprovalPayload {

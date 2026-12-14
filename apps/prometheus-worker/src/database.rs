@@ -9,6 +9,7 @@ use std::{
 use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
 use serde::Serialize;
+use sqlx::SqlitePool;
 use storage::{
     check_history, contention_report, create_backup, is_busy_error, manifest_path, open_local,
     read_manifest, record_write_outcome, restore_backup, unix_time_seconds, verify_backup,
@@ -189,6 +190,21 @@ pub async fn track<T>(db: Option<&Path>, operation: &str, result: Result<T>) -> 
         eprintln!("write outcome not recorded: {operation}");
     }
     result
+}
+
+/// Count a write made through a pool that is already open, such as the review server's. The
+/// result is only read, so a counter failure never changes what the caller returns.
+pub async fn track_on<T>(pool: &SqlitePool, operation: &str, result: &Result<T>) {
+    let outcome = classify(result);
+    for _ in 0..3 {
+        if record_write_outcome(pool, operation, outcome, unix_time_seconds)
+            .await
+            .is_ok()
+        {
+            return;
+        }
+    }
+    eprintln!("write outcome not recorded: {operation}");
 }
 
 async fn backup(db: &Path, out: &Path) -> Result<PathBuf> {

@@ -11,6 +11,8 @@ use storage::{
     Disposition, Verdict,
 };
 
+use crate::database::after_commit;
+
 #[derive(Args)]
 pub struct CalibrationArgs {
     #[command(subcommand)]
@@ -91,6 +93,18 @@ async fn existing(db: &Path) -> Result<SqlitePool> {
     Ok(open_local(db).await?)
 }
 
+impl CalibrationArgs {
+    /// The database this command writes to. `report` only reads.
+    pub fn written_database(&self) -> Option<&Path> {
+        match &self.command {
+            CalibrationCommand::Disposition { db, .. } | CalibrationCommand::Verdict { db, .. } => {
+                Some(db)
+            }
+            CalibrationCommand::Report { .. } => None,
+        }
+    }
+}
+
 pub async fn run(args: CalibrationArgs) -> Result<()> {
     let output = match args.command {
         CalibrationCommand::Disposition {
@@ -108,7 +122,7 @@ pub async fn run(args: CalibrationArgs) -> Result<()> {
                 unix_time_seconds,
             )
             .await?;
-            serde_json::to_string(&recorded)?
+            after_commit(serde_json::to_string(&recorded).map_err(Into::into))?
         }
         CalibrationCommand::Verdict {
             db,
@@ -125,7 +139,7 @@ pub async fn run(args: CalibrationArgs) -> Result<()> {
                 unix_time_seconds,
             )
             .await?;
-            serde_json::to_string(&recorded)?
+            after_commit(serde_json::to_string(&recorded).map_err(Into::into))?
         }
         CalibrationCommand::Report { db, program } => {
             let pool = existing(&db).await?;

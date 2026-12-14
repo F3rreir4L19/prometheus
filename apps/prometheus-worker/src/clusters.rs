@@ -1,6 +1,6 @@
 //! `web-clusters`: place fingerprinted pages into reversible DOM clusters (ADR 0007, M3c).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use clap::{Args, Subcommand};
@@ -29,6 +29,13 @@ enum ClusterAction {
         #[arg(long)]
         reviewer: String,
     },
+}
+
+impl ClusterArgs {
+    /// Both a rebuild and a split write to the database.
+    pub fn written_database(&self) -> &Path {
+        &self.db
+    }
 }
 
 pub async fn run(args: ClusterArgs) -> Result<()> {

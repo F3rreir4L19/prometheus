@@ -15,6 +15,8 @@ use storage::{
     ReportDraft, ReportView,
 };
 
+use crate::database::after_commit;
+
 const MAX_DRAFT_BYTES: u64 = 512 * 1024;
 
 #[derive(Args)]
@@ -73,6 +75,16 @@ fn read_draft(path: &Path) -> Result<ReportDraft> {
     })
 }
 
+impl ReportArgs {
+    /// The database this command writes to. `show` only reads.
+    pub fn written_database(&self) -> Option<&Path> {
+        match &self.command {
+            ReportCommand::Draft { db, .. } => Some(db),
+            ReportCommand::Show { .. } => None,
+        }
+    }
+}
+
 pub async fn run(args: ReportArgs) -> Result<()> {
     match args.command {
         ReportCommand::Draft {
@@ -83,7 +95,9 @@ pub async fn run(args: ReportArgs) -> Result<()> {
             let draft = read_draft(&file)?;
             let pool = existing(&db).await?;
             let saved = save_report_draft(&pool, &candidate, &draft, unix_time_seconds).await?;
-            println!("{}", serde_json::to_string(&saved)?);
+            // The draft already committed: an output failure is not a failed write.
+            after_commit(serde_json::to_string(&saved).map_err(Into::into))
+                .map(|line| println!("{line}"))?;
         }
         ReportCommand::Show {
             db,

@@ -1,6 +1,6 @@
 //! `web-inventory`: import katana JSONL or HAR into the offline endpoint inventory (ADR 0007).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{ensure, Context, Result};
 use clap::{Args, ValueEnum};
@@ -53,6 +53,13 @@ struct WebReport<'a> {
     counts: &'a WebImportCounts,
     deltas: DeltaCounts,
     replayed: bool,
+}
+
+impl WebArgs {
+    /// The database this run writes to, if any. A dry run writes nothing.
+    pub fn written_database(&self) -> Option<&Path> {
+        (!self.dry_run).then_some(self.db.as_deref()).flatten()
+    }
 }
 
 pub async fn inventory(args: WebArgs) -> Result<()> {

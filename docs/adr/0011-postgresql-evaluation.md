@@ -34,4 +34,9 @@ Duas falhas consecutivas do exercício, ou `db contention` falhando, abrem o ADR
 
 ## Consequências
 
-Comandos que gravam passam a fazer uma escrita extra, curta, para o contador. Se essa escrita falhar três vezes, o worker avisa no stderr e mantém o resultado do comando. Nessa situação a contagem subestima o busy, e o aviso no journal serve de sinal. Comandos novos que gravam (inventário web, triagem, aprovações) devem passar por `database::track` quando chegarem ao `main`.
+Comandos que gravam passam a fazer uma escrita extra, curta, para o contador. Se essa escrita falhar três vezes, o worker avisa no stderr e mantém o resultado do comando. Nessa situação a contagem subestima o busy, e o aviso no journal serve de sinal. Todo comando que grava passa por `database::track`:
+- `publish-scope`, `passive-sync` e `web-inventory`, exceto em dry run;
+- `web-clusters`;
+- `finding`, `report` e `calibration`, nos subcomandos que gravam (`show` e `report` só leem e não contam).
+
+As aprovações são contadas no pool já aberto (`database::track_on`), ao redor da gravação no livro-razão: `approval-issue` na emissão e `approval-confirm` em cada confirmação que chega ao livro-razão, pela CLI ou pelo `serve-review`. Uma confirmação recusada antes do banco, por assinatura ou formato, não conta. O que acontece depois do commit (anúncio ao controle, saída no stdout) não transforma uma escrita feita em falha.

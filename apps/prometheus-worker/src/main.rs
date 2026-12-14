@@ -162,8 +162,16 @@ async fn main() -> Result<()> {
             action,
         } => shadow(&scope, &targets, action.into()),
         Command::ImportPlatformScope(args) => platforms::import(args).await,
-        Command::WebInventory(args) => web::inventory(args).await,
-        Command::WebClusters(args) => clusters::run(args).await,
+        Command::WebInventory(args) => {
+            let db = args.written_database().map(Path::to_path_buf);
+            let result = web::inventory(args).await;
+            database::track(db.as_deref(), "web-inventory", result).await
+        }
+        Command::WebClusters(args) => {
+            let db = args.written_database().to_path_buf();
+            let result = clusters::run(args).await;
+            database::track(Some(&db), "web-clusters", result).await
+        }
         Command::ClusterEval(args) => eval::run(args),
         Command::Approval(args) => approval::run(args).await,
         Command::ServeReview(args) => approval::serve(args).await,
@@ -178,10 +186,22 @@ async fn main() -> Result<()> {
         }
         Command::Heartbeat(args) => control::heartbeat(args).await,
         Command::Db(args) => database::run(args).await,
-        Command::Finding(args) => finding::run(args).await,
-        Command::Report(args) => report::run(args).await,
+        Command::Finding(args) => {
+            let db = args.written_database().map(Path::to_path_buf);
+            let result = finding::run(args).await;
+            database::track(db.as_deref(), "finding", result).await
+        }
+        Command::Report(args) => {
+            let db = args.written_database().map(Path::to_path_buf);
+            let result = report::run(args).await;
+            database::track(db.as_deref(), "report", result).await
+        }
         Command::Dashboard(args) => dashboard::run(args).await,
-        Command::Calibration(args) => calibration::run(args).await,
+        Command::Calibration(args) => {
+            let db = args.written_database().map(Path::to_path_buf);
+            let result = calibration::run(args).await;
+            database::track(db.as_deref(), "calibration", result).await
+        }
     }
 }
 
