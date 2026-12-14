@@ -11,8 +11,11 @@ use domain::{Action, Decision};
 use scope_engine::{ScopeEngine, Verdict};
 use serde::Serialize;
 
+mod clusters;
 mod control;
+mod eval;
 mod passive;
+mod web;
 
 #[derive(Parser)]
 #[command(about = "Prometheus scope audit and local asset inventory")]
@@ -41,6 +44,12 @@ enum Command {
     },
     /// Synchronize a local or passive provider inventory and calculate deltas.
     PassiveSync(passive::SyncArgs),
+    /// Import katana JSONL or HAR into the offline endpoint inventory.
+    WebInventory(web::WebArgs),
+    /// Place fingerprinted pages into reversible DOM clusters, or split a false merge.
+    WebClusters(clusters::ClusterArgs),
+    /// Reproduce the DOM clustering calibration on the labeled synthetic corpus.
+    ClusterEval(eval::EvalArgs),
     /// Send periodic signed heartbeats to the control plane.
     Heartbeat(control::HeartbeatArgs),
 }
@@ -98,6 +107,9 @@ async fn main() -> Result<()> {
         } => shadow(&scope, &targets, action.into()),
         Command::PublishScope { scope, db } => passive::publish_scope(&scope, &db).await,
         Command::PassiveSync(args) => passive::sync(args).await,
+        Command::WebInventory(args) => web::inventory(args).await,
+        Command::WebClusters(args) => clusters::run(args).await,
+        Command::ClusterEval(args) => eval::run(args),
         Command::Heartbeat(args) => control::heartbeat(args).await,
     }
 }

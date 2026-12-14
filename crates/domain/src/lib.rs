@@ -112,6 +112,76 @@ impl PassiveSource {
     }
 }
 
+/// Current DOM clustering rule (ADR 0007): leader clustering on `simhash64-shingle4/1` within
+/// this Hamming radius. `dom-cluster/1` used radius 3; M3d calibrated radius 5. Clusters keep
+/// the version that created them, and a new version never rewrites an older one.
+pub const DOM_CLUSTER_VERSION: &str = "dom-cluster/2";
+pub const DOM_CLUSTER_RADIUS: u32 = 5;
+
+/// Offline importers of web artifacts produced outside Prometheus (ADR 0007).
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WebCollector {
+    KatanaImport,
+    HarImport,
+}
+
+impl WebCollector {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::KatanaImport => "katana_import",
+            Self::HarImport => "har_import",
+        }
+    }
+
+    /// The action that produced the imported data. Every URL must be allowed for it.
+    pub const fn action(self) -> Action {
+        match self {
+            Self::KatanaImport => Action::Crawl,
+            Self::HarImport => Action::Http,
+        }
+    }
+}
+
+/// One normalized endpoint observation. `scope_url` stays in memory for revalidation and is
+/// never persisted; every other field is redacted and safe to store.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct WebEndpoint {
+    #[serde(skip)]
+    pub scope_url: String,
+    pub origin: String,
+    /// `METHOD origin/path` with the path redacted.
+    pub route: String,
+    /// Sorted, `&`-joined query parameter names.
+    pub param_signature: String,
+    pub route_shape: String,
+    pub route_shape_id: String,
+    pub route_algorithm: String,
+    /// BLAKE3 of the redacted content under `redaction_profile`.
+    pub content_hash: String,
+    pub redaction_profile: String,
+    pub method: String,
+    pub status: Option<u16>,
+    pub content_class: String,
+    pub body: String,
+    /// Tag skeleton hash of HTML bodies (`dom_algorithm`), with its 64-bit SimHash.
+    pub structural_hash: Option<String>,
+    pub simhash: Option<u64>,
+    pub dom_algorithm: Option<String>,
+    /// The page exceeded the token limit: the fingerprint covers a prefix and is not clustered.
+    pub dom_truncated: Option<bool>,
+}
+
+impl WebEndpoint {
+    pub fn canonical_key(&self) -> String {
+        if self.param_signature.is_empty() {
+            self.route.clone()
+        } else {
+            format!("{}?{}", self.route, self.param_signature)
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Effect {
