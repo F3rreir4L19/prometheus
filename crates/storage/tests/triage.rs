@@ -135,11 +135,13 @@ snapshot:
         for n in 1..=2 {
             sqlx::query(
                 "INSERT INTO evidences (id, program_id, candidate_id, observation_id, kind, redacted_blob_ref, reproducibility, provenance)
-                 VALUES (?, ?, ?, ?, 'observation', 'none', 'passive', 'test')",
+                 SELECT ?, ?, ?, id, 'observation', ?, 'deterministic', collector
+                 FROM observations WHERE id = ?",
             )
             .bind(format!("ev-{program}-{n}"))
             .bind(program)
             .bind(format!("cand-{program}"))
+            .bind(format!("blake3:{}", n.to_string().repeat(64)))
             .bind(&observation)
             .execute(&pool)
             .await?;

@@ -52,13 +52,17 @@ async fn the_dashboard_counts_without_naming_targets() -> anyhow::Result<()> {
         "INSERT INTO llm_calls (id, program_id, provider, model, prompt_version, schema_version,
                                 cache_key, status, created_at, input_tokens, output_tokens,
                                 cost_microunits, currency)
-         VALUES ('call-1', 'lab', 'synthetic', 'model', 'p1', 's1', 'k1', 'ok', 40, 100, 20,
-                 1500, 'USD'),
-                ('call-old', 'lab', 'synthetic', 'model', 'p1', 's1', 'k2', 'ok', 1, 1, 1, 1,
-                 'USD')",
+         VALUES ('call-1', 'lab', 'synthetic', 'model', 'p1', 's1', 'k1', 'reserved', 40, 100,
+                 20, 1500, 'USD'),
+                ('call-old', 'lab', 'synthetic', 'model', 'p1', 's1', 'k2', 'reserved', 1, 1, 1,
+                 1, 'USD')",
     )
     .execute(&pool)
     .await?;
+    // The ledger (ADR 0008) finishes a reserved call exactly once.
+    sqlx::query("UPDATE llm_calls SET status = 'completed', result_json = '{}'")
+        .execute(&pool)
+        .await?;
 
     let now = NOW + 2 * DAY;
     let metrics = dashboard_metrics(&pool, now, 1).await?;

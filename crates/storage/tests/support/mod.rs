@@ -186,7 +186,7 @@ pub enum Approval {
 }
 
 /// A review of the candidate and an approval of `operation_hash` under the current head. The
-/// approval ledger itself is M5a: this writes the rows it would leave behind.
+/// approval ledger (M5a) leaves the same rows behind after a signed confirmation.
 pub async fn approval(
     pool: &SqlitePool,
     candidate: &str,
@@ -236,11 +236,15 @@ pub async fn approval_at(
     .execute(pool)
     .await?;
     if state == Approval::Consumed {
-        sqlx::query("UPDATE approvals SET state = 'consumed', consumed_at = ? WHERE id = ?")
-            .bind(issued_at)
-            .bind(&id)
-            .execute(pool)
-            .await?;
+        sqlx::query(
+            "UPDATE approvals SET state = 'consumed', consumed_at = ?, consumed_by = 'reviewer',
+                 consumed_chat_id = 1
+             WHERE id = ?",
+        )
+        .bind(issued_at)
+        .bind(&id)
+        .execute(pool)
+        .await?;
     }
     Ok(id)
 }
