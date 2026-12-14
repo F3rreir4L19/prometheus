@@ -143,15 +143,36 @@ pub async fn run(args: DbArgs) -> Result<()> {
 }
 
 /// Count the outcome of a write command. Counting never changes the command's own result.
+/// Marks an error raised after the command's database writes committed, such
+/// as a failed notification, so the write is still counted as committed.
+#[derive(Debug)]
+pub struct AfterCommit;
+
+impl std::fmt::Display for AfterCommit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the database write had already committed")
+    }
+}
+
+/// Tags any error in `result` as raised after the writes committed.
+pub fn after_commit<T>(result: Result<T>) -> Result<T> {
+    result.context(AfterCommit)
+}
+
+fn classify<T>(result: &Result<T>) -> WriteOutcome {
+    match result {
+        Ok(_) => WriteOutcome::Committed,
+        Err(error) if error.downcast_ref::<AfterCommit>().is_some() => WriteOutcome::Committed,
+        Err(error) if error.chain().any(is_busy_error) => WriteOutcome::Busy,
+        Err(_) => WriteOutcome::Failed,
+    }
+}
+
 pub async fn track<T>(db: Option<&Path>, operation: &str, result: Result<T>) -> Result<T> {
     let Some(db) = db.filter(|db| db.is_file()) else {
         return result;
     };
-    let outcome = match &result {
-        Ok(_) => WriteOutcome::Committed,
-        Err(error) if error.chain().any(is_busy_error) => WriteOutcome::Busy,
-        Err(_) => WriteOutcome::Failed,
-    };
+    let outcome = classify(&result);
     let mut recorded = false;
     for _ in 0..3 {
         if let Ok(pool) = open_local(db).await {

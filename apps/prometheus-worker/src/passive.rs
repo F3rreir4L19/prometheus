@@ -191,32 +191,41 @@ async fn sync_fixture(args: &SyncArgs) -> Result<()> {
         }
     }
 
-    let digest = engine.source_hash().to_hex();
-    println!(
-        "{}",
-        serde_json::to_string(&SyncReport {
-            scope_snapshot_id: &snapshot.0,
-            scope_blake3: digest.as_str(),
-            source: (args.source == SyncSource::All).then_some("fixture"),
-            dry_run: args.dry_run,
-            inventory: selection.counts,
-            discovery,
-            completeness,
-            deltas,
-            replayed,
-        })?
-    );
-    if let Some(sender) = sender {
-        sender
-            .summary(
-                run_id.context("missing persisted run ID")?,
-                snapshot,
+    let committed = pool.is_some();
+    let reported = async {
+        let digest = engine.source_hash().to_hex();
+        println!(
+            "{}",
+            serde_json::to_string(&SyncReport {
+                scope_snapshot_id: &snapshot.0,
+                scope_blake3: digest.as_str(),
+                source: (args.source == SyncSource::All).then_some("fixture"),
+                dry_run: args.dry_run,
+                inventory: selection.counts,
+                discovery,
                 completeness,
                 deltas,
-            )
-            .await?;
+                replayed,
+            })?
+        );
+        if let Some(sender) = sender {
+            sender
+                .summary(
+                    run_id.context("missing persisted run ID")?,
+                    snapshot,
+                    completeness,
+                    deltas,
+                )
+                .await?;
+        }
+        Ok(())
     }
-    Ok(())
+    .await;
+    if committed {
+        crate::database::after_commit(reported)
+    } else {
+        reported
+    }
 }
 
 impl SyncArgs {
