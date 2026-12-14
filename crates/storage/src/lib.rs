@@ -1,5 +1,6 @@
 //! SQLite metadata and append-only audit. Database files must be on a local filesystem.
 
+mod approvals;
 mod clusters;
 mod passive;
 mod passive_admission;
@@ -7,6 +8,10 @@ mod publication;
 mod triage;
 mod web;
 
+pub use approvals::{
+    consume_approval, issue_approval, ApprovalTicket, Confirmation, ConfirmationError,
+    ConsumedApproval, IssueApproval, ReviewerAllowlist, MAX_APPROVAL_TTL_SECONDS,
+};
 pub use clusters::{
     rebuild_dom_clusters, split_dom_membership, ClusterReport, DOM_CLUSTER_RADIUS,
     DOM_CLUSTER_VERSION,
@@ -74,6 +79,8 @@ pub enum StorageError {
     DeltaLimit,
     #[error("passive provider admission is rate limited")]
     PassiveRateLimited,
+    #[error("approval request is invalid or its review does not exist")]
+    InvalidApproval,
     #[error("web inventory contains a malformed or unauthorized endpoint")]
     UnauthorizedEndpoint,
     #[error("reviewer identifier is invalid")]

@@ -11,6 +11,7 @@ use domain::{Action, Decision};
 use scope_engine::Verdict;
 use serde::Serialize;
 
+mod approval;
 mod clusters;
 mod control;
 mod eval;
@@ -47,6 +48,10 @@ enum Command {
     ImportPlatformScope(platforms::ImportArgs),
     /// Synchronize a local or passive provider inventory and calculate deltas.
     PassiveSync(passive::SyncArgs),
+    /// Issue review approvals and apply signed confirmations from the control plane.
+    Approval(approval::ApprovalArgs),
+    /// Serve the loopback review API that applies signed confirmations.
+    ServeReview(approval::ServeReviewArgs),
     /// Import katana JSONL or HAR into the offline endpoint inventory.
     WebInventory(web::WebArgs),
     /// Place fingerprinted pages into reversible DOM clusters, or split a false merge.
@@ -144,6 +149,8 @@ async fn main() -> Result<()> {
         Command::PublishScope { scope, db } => passive::publish_scope(&scope, &db).await,
         Command::ImportPlatformScope(args) => platforms::import(args).await,
         Command::PassiveSync(args) => passive::sync(args).await,
+        Command::Approval(args) => approval::run(args).await,
+        Command::ServeReview(args) => approval::serve(args).await,
         Command::WebInventory(args) => web::inventory(args).await,
         Command::WebClusters(args) => clusters::run(args).await,
         Command::ClusterEval(args) => eval::run(args),
