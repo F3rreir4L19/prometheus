@@ -27,6 +27,6 @@ tempfile = "=3.27.0"
 tokio = { workspace = true, features = ["io-util", "process", "sync", "time"] }
 
 [dev-dependencies]
-axum = { workspace = true, features = ["http1", "tokio"] }
+axum = { workspace = true, features = ["http1", "query", "tokio"] }
 serde_yaml.workspace = true
 tokio = { workspace = true, features = ["net", "test-util"] }

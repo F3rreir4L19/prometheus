@@ -1,0 +1,17 @@
+{
+  "engagement_id": "acme",
+  "vrt_version": "1.19.1",
+  "last_updated_at": "2026-12-01T12:00:00Z",
+  "in_scope": [
+    { "id": "t1", "type": "website", "value": "*.acme.test", "description": null, "target_group_name": "Primary", "target_group_description": null, "categories": ["Web"], "reward_range": { "p1": { "min_cents": 100000, "max_cents": 200000 } } },
+    { "id": "t2", "type": "api", "value": "https://api.acme.test/v2", "description": null, "target_group_name": "Primary", "target_group_description": null, "categories": [], "reward_range": {} },
+    { "id": "t3", "type": "website", "value": "Acme Web Application", "description": null, "target_group_name": "Primary", "target_group_description": null, "categories": [], "reward_range": {} },
+    { "id": "t4", "type": "network", "value": "198.51.100.0/24", "description": null, "target_group_name": "Secondary", "target_group_description": null, "categories": [], "reward_range": {} },
+    { "id": "t5", "type": "android", "value": "Acme Android", "description": null, "target_group_name": "Primary", "target_group_description": null, "categories": ["Android"], "reward_range": {} }
+  ],
+  "out_of_scope": [
+    { "type": "other", "value": "status.acme.test", "reason": null },
+    { "type": "other", "value": "support.acme.test", "reason": "Third-party helpdesk" }
+  ],
+  "vrt_exclusions": []
+}

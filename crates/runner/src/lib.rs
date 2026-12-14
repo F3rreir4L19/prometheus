@@ -3,6 +3,7 @@
 mod crtsh;
 mod model;
 mod passive;
+mod platform_api;
 mod rate;
 pub use crtsh::CrtshCollector;
 pub use model::{HttpModelClient, ModelSetupError};
@@ -10,6 +11,7 @@ pub use passive::{
     CollectedCandidates, CollectionError, CollectionGate, PassiveCollector, PassiveRequest,
     SubfinderPin, ToolManifest, SUBFINDER_CONTRACT_VERSION,
 };
+pub use platform_api::{FetchedScope, PlatformApiClient, PlatformApiError, PlatformCredentials};
 pub use rate::PassiveRateLimiter;
 
 #[cfg(target_os = "linux")]

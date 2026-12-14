@@ -1,7 +1,13 @@
-//! Model configuration, schema and deterministic redaction. Provider I/O is deferred.
+//! Model configuration, schema, deterministic redaction and offline analytical shapes.
+//! Provider I/O is deferred.
 
+pub mod dom;
+pub mod eval;
 pub mod passive;
+pub mod redact;
+pub mod route;
 pub mod triage;
+pub mod web;
 
 use domain::{AssetId, EvidenceId, ProgramId};
 use hmac::{Hmac, Mac};

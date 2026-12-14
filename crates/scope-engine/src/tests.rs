@@ -194,3 +194,43 @@ proptest! {
         prop_assert_eq!(plain, mapped);
     }
 }
+
+/// Issue #1: every ambiguous URL in the matrix answers UNKNOWN; canonical samples keep theirs.
+#[test]
+fn ambiguous_url_matrix() {
+    const MATRIX: &str = include_str!("../../../examples/ambiguous-urls.tsv");
+    let engine = engine();
+    let mut failures = Vec::new();
+    let mut checked = 0;
+    for (line, row) in MATRIX.lines().enumerate() {
+        if row.starts_with('#') || row.trim().is_empty() {
+            continue;
+        }
+        let mut columns = row.split('\t');
+        let target = columns
+            .next()
+            .expect("target")
+            .replace("\\t", "\t")
+            .replace("\\n", "\n")
+            .replace("\\r", "\r")
+            .replace("\\0", "\0");
+        let expected = match columns.next().expect("decision") {
+            "ALLOW" => Decision::Allow,
+            "DENY" => Decision::Deny,
+            "UNKNOWN" => Decision::Unknown,
+            other => panic!("line {}: unknown decision {other}", line + 1),
+        };
+        let got = engine
+            .evaluate(engine.snapshot_id(), 1, Action::Http, &target)
+            .decision;
+        if got != expected {
+            failures.push(format!(
+                "line {}: {target:?} expected {expected:?}, got {got:?}",
+                line + 1
+            ));
+        }
+        checked += 1;
+    }
+    assert!(checked >= 45, "{checked}");
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

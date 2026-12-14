@@ -1,0 +1,10 @@
+version: 1
+snapshot:
+  id: web-lab-v1
+  program_id: web-lab
+  source: manual_reviewed
+  valid_from: 0
+  expires_at: 4102444800
+  rules:
+    - { id: admin-exclusion, effect: deny, kind: domain, target: admin.acme.test, actions: [passive, dns, http, crawl] }
+    - { id: acme-web, effect: allow, kind: wildcard, target: "*.acme.test", actions: [http, crawl] }

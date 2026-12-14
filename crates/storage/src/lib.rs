@@ -1,10 +1,16 @@
 //! SQLite metadata and append-only audit. Database files must be on a local filesystem.
 
+mod clusters;
 mod passive;
 mod passive_admission;
 mod publication;
 mod triage;
+mod web;
 
+pub use clusters::{
+    rebuild_dom_clusters, split_dom_membership, ClusterReport, DOM_CLUSTER_RADIUS,
+    DOM_CLUSTER_VERSION,
+};
 pub use passive::{
     last_collector_observed_at, record_collector_run, record_passive_run, replay_collector_run,
     LiveRunAudit, LiveRunProvenance, LiveRunReplay, LiveTool, PassiveRunInput, PassiveRunResult,
@@ -15,6 +21,7 @@ pub use passive_admission::{
 };
 pub use publication::publish_reviewed_scope;
 pub use triage::{triage_candidate, HoldReason, TriageConfig, TriageOutcome};
+pub use web::{record_web_run, WebRunAudit, WebRunInput, MAX_WEB_ENDPOINTS};
 
 use std::{
     path::Path,
@@ -47,6 +54,8 @@ pub enum StorageError {
     InactiveScope,
     #[error("scope revision does not supersede the current head")]
     RevisionConflict,
+    #[error("program ID is already bound to another platform or external program")]
+    ProgramMismatch,
     #[error("scope revision ID already has different contents")]
     RevisionCollision,
     #[error("invalid passive inventory timestamp")]
@@ -65,6 +74,12 @@ pub enum StorageError {
     DeltaLimit,
     #[error("passive provider admission is rate limited")]
     PassiveRateLimited,
+    #[error("web inventory contains a malformed or unauthorized endpoint")]
+    UnauthorizedEndpoint,
+    #[error("reviewer identifier is invalid")]
+    InvalidReviewer,
+    #[error("observation has no live membership in that cluster")]
+    NoLiveMembership,
     #[error("invalid live collector provenance")]
     InvalidCollector,
     #[error("could not encode or decode storage metadata")]
