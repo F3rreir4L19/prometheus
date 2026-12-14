@@ -21,6 +21,7 @@ async fn seed(pool: &SqlitePool) -> Result<()> {
     sqlx::raw_sql(
         "INSERT OR IGNORE INTO programs VALUES ('p', 'manual', 'lab', 'active', 'lab');
          INSERT OR IGNORE INTO scope_snapshots
+            (id, program_id, source, source_hash, fetched_at, valid_from, expires_at, supersedes_id)
             VALUES ('s1', 'p', 'manual_reviewed', 'digest', 0, 0, 10, NULL);",
     )
     .execute(pool)

@@ -25,6 +25,7 @@ async fn seed(pool: &SqlitePool, audits: u32) -> Result<()> {
     sqlx::raw_sql(
         "INSERT OR IGNORE INTO programs VALUES ('p', 'manual', 'lab', 'active', 'lab');
          INSERT OR IGNORE INTO scope_snapshots
+            (id, program_id, source, source_hash, fetched_at, valid_from, expires_at, supersedes_id)
             VALUES ('s1', 'p', 'manual_reviewed', 'digest', 0, 0, 10, NULL);
          INSERT OR IGNORE INTO assets VALUES ('a1', 'p', 'host', 'lab.example', 1, 1);
          INSERT OR IGNORE INTO observations

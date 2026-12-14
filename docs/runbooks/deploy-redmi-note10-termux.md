@@ -47,3 +47,7 @@ trap 'termux-wake-unlock' EXIT
 ```
 
 Confirme a saída no arquivo e teste uma segunda reinicialização com a tela bloqueada. O teste de long polling, watchdog e heartbeat fica para o marco M5. Credenciais dessa etapa devem ficar no armazenamento privado do Termux, com permissão restrita ao usuário do app.
+
+## Revisão humana pelo Telegram (M5)
+
+No controle, além das variáveis de heartbeat e do Telegram, defina `PROMETHEUS_REVIEW_KEY_ID`, `PROMETHEUS_REVIEW_KEY` (32 bytes ou mais, diferente da chave de heartbeat), `PROMETHEUS_REVIEWERS` (`id:usuário_telegram:chat`, separados por vírgula) e `PROMETHEUS_WORKER_REVIEW_URL` (a URL HTTPS do proxy da tailnet que publica o `serve-review` do worker). No worker, defina a mesma chave de revisão e rode `prometheus-worker serve-review --db <banco> --reviewers <reviewers.yaml>`, que escuta em `127.0.0.1:8766`. Publique essa porta somente pelo proxy restrito do Grant acima. O arquivo `reviewers.yaml` do worker lista os mesmos IDs e chats: `reviewers: [{ id: analyst-1, chat_id: -1001 }]`.
