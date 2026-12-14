@@ -156,6 +156,28 @@ fn write_commands_are_counted_and_reported() -> Result<()> {
         .args(["--run-key", "first", "--observed-at", "10", "--complete"])
         .output()?;
     assert!(!collision.status.success());
+    // A run that commits but cannot notify the control service still counts as written.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
+    let unnotified = worker()
+        .args(["passive-sync", "--scope"])
+        .arg(fixture("lab-passive-scope.yaml"))
+        .arg("--db")
+        .arg(&db)
+        .arg("--inventory")
+        .arg(fixture("passive-domains.txt"))
+        .args(["--run-key", "second", "--observed-at", "20", "--complete"])
+        .arg("--control-url")
+        .arg(format!("http://{closed}"))
+        .env("PROMETHEUS_WORKER_ID", "synthetic-worker")
+        .env("PROMETHEUS_CONTROL_KEY_ID", "synthetic-key")
+        .env(
+            "PROMETHEUS_CONTROL_KEY",
+            "synthetic-signing-key-for-tests-only-0123456789",
+        )
+        .output()?;
+    assert!(!unnotified.status.success());
+    let stderr = String::from_utf8_lossy(&unnotified.stderr);
+    assert!(stderr.contains("already committed"), "{stderr}");
     // A dry run writes nothing and is not counted.
     report(
         worker()
@@ -173,7 +195,7 @@ fn write_commands_are_counted_and_reported() -> Result<()> {
             .arg(&db)
             .output()?,
     )?;
-    assert_eq!(contention["writes"], 2, "{contention}");
+    assert_eq!(contention["writes"], 3, "{contention}");
     assert_eq!(contention["busy"], 0);
     assert_eq!(contention["failed"], 1);
     assert_eq!(contention["sufficient"], false);
