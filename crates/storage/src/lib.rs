@@ -1,9 +1,16 @@
 //! SQLite metadata and append-only audit. Database files must be on a local filesystem.
 
+mod findings;
 mod passive;
 mod passive_admission;
 mod publication;
 
+pub use findings::{
+    advance_candidate, attach_evidence, correlate_candidate, needs_approval, open_candidate,
+    plan_transition, state_label, AttachedEvidence, CandidateInput, CandidateTransition,
+    CorrelationReport, Corroboration, EvidenceInput, FindingFault, OpenedCandidate,
+    Reproducibility, SourceEvidence, TransitionRecord, MIN_INDEPENDENT_SOURCES,
+};
 pub use passive::{
     last_collector_observed_at, record_collector_run, record_passive_run, replay_collector_run,
     LiveRunAudit, LiveRunProvenance, LiveRunReplay, LiveTool, PassiveRunInput, PassiveRunResult,
@@ -67,6 +74,8 @@ pub enum StorageError {
     InvalidCollector,
     #[error("could not encode or decode storage metadata")]
     Metadata,
+    #[error("finding operation refused: {0:?}")]
+    Finding(FindingFault),
 }
 
 impl From<serde_json::Error> for StorageError {

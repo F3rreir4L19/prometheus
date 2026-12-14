@@ -14,5 +14,6 @@
 | Pressão de RAM, stdout infinito ou hang no FX-6300 | Fila limitada, limites de bytes/tempo, `MemoryMax=3G` e concorrência pesada de um | Contratos e unidade offline; testes de processo usam fixtures locais inofensivas |
 | Perda do SSD, adulteração de banco ou WAL excessivo | Permissões locais, trilha append-only, verificação e exercícios de backup | Migrations cobrem mutações e WAL real; runbook cobre restauração |
 | Supressão de novidade por false merge | Associação reversível e versão de algoritmo | Caso rotulado com reversão prevista em M3 |
+| Achado promovido por modelo ou sem revisão humana | Evidência só cita observação e herda o coletor como fonte; duas fontes distintas; passos humanos exigem aprovação consumida para o hash exato; nenhum comando de submissão | Testes `findings` do storage e do worker (ADR 0012) |
 
 O risco residual inclui comprometimento de administrador, política manual mal revisada, dados mal classificados e perda simultânea do host e do backup. Preserve registros redigidos para investigação e confirme mudanças de autoridade com revisão humana.
