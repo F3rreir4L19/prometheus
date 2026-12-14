@@ -1,13 +1,20 @@
 //! SQLite metadata and append-only audit. Database files must be on a local filesystem.
 
 mod approvals;
+mod clusters;
 mod passive;
 mod passive_admission;
 mod publication;
+mod triage;
+mod web;
 
 pub use approvals::{
     consume_approval, issue_approval, ApprovalTicket, Confirmation, ConfirmationError,
     ConsumedApproval, IssueApproval, ReviewerAllowlist, MAX_APPROVAL_TTL_SECONDS,
+};
+pub use clusters::{
+    rebuild_dom_clusters, split_dom_membership, ClusterReport, DOM_CLUSTER_RADIUS,
+    DOM_CLUSTER_VERSION,
 };
 pub use passive::{
     last_collector_observed_at, record_collector_run, record_passive_run, replay_collector_run,
@@ -18,6 +25,8 @@ pub use passive_admission::{
     admit_passive_collection, defer_passive_provider, finish_passive_dispatch, PassiveRateTime,
 };
 pub use publication::publish_reviewed_scope;
+pub use triage::{triage_candidate, HoldReason, TriageConfig, TriageOutcome};
+pub use web::{record_web_run, WebRunAudit, WebRunInput, MAX_WEB_ENDPOINTS};
 
 use std::{
     path::Path,
@@ -50,6 +59,8 @@ pub enum StorageError {
     InactiveScope,
     #[error("scope revision does not supersede the current head")]
     RevisionConflict,
+    #[error("program ID is already bound to another platform or external program")]
+    ProgramMismatch,
     #[error("scope revision ID already has different contents")]
     RevisionCollision,
     #[error("invalid passive inventory timestamp")]
@@ -70,6 +81,12 @@ pub enum StorageError {
     PassiveRateLimited,
     #[error("approval request is invalid or its review does not exist")]
     InvalidApproval,
+    #[error("web inventory contains a malformed or unauthorized endpoint")]
+    UnauthorizedEndpoint,
+    #[error("reviewer identifier is invalid")]
+    InvalidReviewer,
+    #[error("observation has no live membership in that cluster")]
+    NoLiveMembership,
     #[error("invalid live collector provenance")]
     InvalidCollector,
     #[error("could not encode or decode storage metadata")]

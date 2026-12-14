@@ -111,5 +111,27 @@ fn persisted_inventory_keeps_discovery_separate_and_replays_deltas() -> Result<(
     assert_eq!(malformed["inventory"]["malformed"], 1);
     assert_eq!(malformed["completeness"], "partial");
     assert_eq!(malformed["deltas"]["absent_assets"], 0);
+
+    // Issue #5: the discovery feed listed hosts as in scope, yet the active snapshot and its
+    // rules are exactly the reviewed ones.
+    let (snapshots, rules, head) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            let pool = sqlx::SqlitePool::connect(&format!("sqlite://{}", db.display())).await?;
+            let snapshots: i64 = sqlx::query_scalar("SELECT count(*) FROM scope_snapshots")
+                .fetch_one(&pool)
+                .await?;
+            let rules: i64 = sqlx::query_scalar("SELECT count(*) FROM scope_rules")
+                .fetch_one(&pool)
+                .await?;
+            let head: String =
+                sqlx::query_scalar("SELECT scope_snapshot_id FROM program_scope_heads")
+                    .fetch_one(&pool)
+                    .await?;
+            anyhow::Ok((snapshots, rules, head))
+        })?;
+    assert_eq!((snapshots, rules), (1, 4));
+    assert_eq!(head, "lab-passive-v1");
     Ok(())
 }
