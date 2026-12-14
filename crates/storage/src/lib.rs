@@ -1,16 +1,27 @@
 //! SQLite metadata and append-only audit. Database files must be on a local filesystem.
 
+mod calibration;
 mod findings;
+mod metrics;
 mod passive;
 mod passive_admission;
 mod publication;
 mod reports;
 
+pub use calibration::{
+    calibration_report, record_disposition, record_verdict, AnalyzerCalibration, CalibrationFault,
+    CalibrationReport, Disposition, DispositionRow, Rate, RecordedDisposition, RecordedVerdict,
+    Verdict, MIN_CALIBRATION_SAMPLE,
+};
 pub use findings::{
     advance_candidate, attach_evidence, correlate_candidate, needs_approval, open_candidate,
     plan_transition, state_label, AttachedEvidence, CandidateInput, CandidateTransition,
     CorrelationReport, Corroboration, EvidenceInput, FindingFault, OpenedCandidate,
     Reproducibility, SourceEvidence, TransitionRecord, MIN_INDEPENDENT_SOURCES,
+};
+pub use metrics::{
+    dashboard_metrics, ApprovalCounts, CollectorMetrics, DashboardMetrics, DatabaseMetrics,
+    ModelSpend, ProgramMetrics, StateCount, MAX_WINDOW_DAYS,
 };
 pub use passive::{
     last_collector_observed_at, record_collector_run, record_passive_run, replay_collector_run,
@@ -84,6 +95,10 @@ pub enum StorageError {
     Finding(FindingFault),
     #[error("report draft refused: {0:?}")]
     Report(ReportFault),
+    #[error("calibration record refused: {0:?}")]
+    Calibration(CalibrationFault),
+    #[error("metrics window must be 1 to 365 days")]
+    InvalidWindow,
 }
 
 impl From<serde_json::Error> for StorageError {
