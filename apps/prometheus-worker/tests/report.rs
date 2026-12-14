@@ -97,6 +97,25 @@ fn drafts_wait_for_human_validation() -> Result<()> {
         r#"{"title":"Debug endpoint","submit":true,"claims":[]}"#,
     )?;
     refused(save(&extra)?, "not a valid report document")?;
+    // A parse error never echoes the draft, which may hold a secret.
+    let marker = format!("{}{}", "ghp_", "Zx9".repeat(12));
+    for body in [
+        format!(r#"{{"title":"t","{marker}":1,"claims":[]}}"#),
+        format!(
+            r#"{{"title":"t","claims":[{{"key":"k","section":"{marker}","text":"x","evidence":[]}}]}}"#
+        ),
+        format!(r#"{{"title":"{marker}"#),
+    ] {
+        fs::write(&extra, body)?;
+        let output = save(&extra)?;
+        ensure!(!output.status.success(), "the command was accepted");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        ensure!(stderr.contains("not a valid report document"), "{stderr}");
+        ensure!(
+            !stderr.contains(&marker) && !stderr.contains("Zx9"),
+            "{stderr}"
+        );
+    }
     refused(
         worker()
             .args(["report", "show", "--db"])

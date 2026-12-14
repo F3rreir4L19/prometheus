@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::{bail, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use clap::{Args, Subcommand, ValueEnum};
 use domain::TriageState;
 use storage::{
@@ -61,7 +61,16 @@ fn read_draft(path: &Path) -> Result<ReportDraft> {
     if bytes.len() as u64 > MAX_DRAFT_BYTES {
         bail!("the draft exceeds {MAX_DRAFT_BYTES} bytes");
     }
-    serde_json::from_slice(&bytes).context("the draft is not a valid report document")
+    // Serde quotes the offending input in its message, and that input may hold a secret: keep
+    // only its position and category.
+    serde_json::from_slice(&bytes).map_err(|error| {
+        anyhow!(
+            "the draft is not a valid report document (line {}, column {}, {:?} error)",
+            error.line(),
+            error.column(),
+            error.classify()
+        )
+    })
 }
 
 pub async fn run(args: ReportArgs) -> Result<()> {

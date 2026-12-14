@@ -23,8 +23,11 @@ fn token_chars(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'/' | b'+' | b'=')
 }
 
+/// Candidate tokens, without the punctuation that prose puts around them: a sentence-final
+/// period or a trailing slash is not part of a credential. Separators inside a token stay.
 fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !c.is_ascii() || !token_chars(c as u8))
+        .map(|word| word.trim_matches(|c: char| matches!(c, '.' | '/' | '+' | '-' | '=')))
         .filter(|word| !word.is_empty())
 }
 
@@ -165,6 +168,16 @@ mod tests {
         ];
         for (text, shape) in cases {
             assert_eq!(secret_shape(text), Some(shape), "{text}");
+            // Prose punctuation around the value does not hide it.
+            for wrapped in [
+                format!("Use {text}."),
+                format!("({text}),"),
+                format!("\"{text}\";"),
+                format!("{text}/"),
+                format!("{text}..."),
+            ] {
+                assert_eq!(secret_shape(&wrapped), Some(shape), "{wrapped}");
+            }
         }
     }
 
