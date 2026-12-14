@@ -112,6 +112,12 @@ impl PassiveSource {
     }
 }
 
+/// Current DOM clustering rule (ADR 0007): leader clustering on `simhash64-shingle4/1` within
+/// this Hamming radius. `dom-cluster/1` used radius 3; M3d calibrated radius 5. Clusters keep
+/// the version that created them, and a new version never rewrites an older one.
+pub const DOM_CLUSTER_VERSION: &str = "dom-cluster/2";
+pub const DOM_CLUSTER_RADIUS: u32 = 5;
+
 /// Offline importers of web artifacts produced outside Prometheus (ADR 0007).
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -158,6 +164,12 @@ pub struct WebEndpoint {
     pub status: Option<u16>,
     pub content_class: String,
     pub body: String,
+    /// Tag skeleton hash of HTML bodies (`dom_algorithm`), with its 64-bit SimHash.
+    pub structural_hash: Option<String>,
+    pub simhash: Option<u64>,
+    pub dom_algorithm: Option<String>,
+    /// The page exceeded the token limit: the fingerprint covers a prefix and is not clustered.
+    pub dom_truncated: Option<bool>,
 }
 
 impl WebEndpoint {

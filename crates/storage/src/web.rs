@@ -63,7 +63,7 @@ pub async fn record_web_run(
         digest.as_str(),
         collector,
         input.observed_at,
-        input.endpoints,
+        replay_view(input.endpoints)?,
         input.audit,
     ))?)
     .to_hex();
@@ -165,11 +165,40 @@ fn valid_endpoint(endpoint: &WebEndpoint) -> bool {
         && bounded(&endpoint.route, 8 * 1024)
         && endpoint.param_signature.len() <= 4 * 1024
         && bound_to_scope_url(endpoint)
-        && endpoint.content_hash.len() == 64
-        && endpoint
-            .content_hash
-            .bytes()
-            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        && lower_hex64(&endpoint.content_hash)
+        && endpoint.structural_hash.as_deref().is_none_or(lower_hex64)
+        && endpoint.structural_hash.is_some() == endpoint.dom_algorithm.is_some()
+        && (endpoint.simhash.is_none() || endpoint.structural_hash.is_some())
+        && endpoint.dom_truncated.is_some() == endpoint.dom_algorithm.is_some()
+        && !(endpoint.dom_truncated == Some(true) && endpoint.simhash.is_some())
+}
+
+/// Fields that derive from the hashed content under a versioned algorithm stay out of the replay
+/// digest, so runs recorded before they existed remain replayable.
+const DERIVED_FIELDS: [&str; 4] = [
+    "structural_hash",
+    "simhash",
+    "dom_algorithm",
+    "dom_truncated",
+];
+
+fn replay_view(endpoints: &[WebEndpoint]) -> Result<serde_json::Value, StorageError> {
+    let mut view = serde_json::to_value(endpoints)?;
+    if let Some(items) = view.as_array_mut() {
+        for item in items
+            .iter_mut()
+            .filter_map(serde_json::Value::as_object_mut)
+        {
+            for field in DERIVED_FIELDS {
+                item.remove(field);
+            }
+        }
+    }
+    Ok(view)
+}
+
+fn lower_hex64(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// The stored origin and route must describe the URL that was authorized: the scope URL is
@@ -419,12 +448,14 @@ impl WebWrite<'_> {
             "route_shape_id": endpoint.route_shape_id,
             "route_algorithm": endpoint.route_algorithm,
             "redaction_profile": endpoint.redaction_profile,
+            "dom_algorithm": endpoint.dom_algorithm,
+            "dom_truncated": endpoint.dom_truncated,
         });
         sqlx::query(
             "INSERT INTO observations (
                  id, program_id, asset_id, scope_snapshot_id, observed_at, collector,
-                 status, metadata_json, exact_hash, tool_run_id
-             ) VALUES (?, ?, ?, ?, ?, ?, 'present', ?, ?, ?)",
+                 status, metadata_json, exact_hash, structural_hash, simhash, tool_run_id
+             ) VALUES (?, ?, ?, ?, ?, ?, 'present', ?, ?, ?, ?, ?)",
         )
         .bind(&observation_id)
         .bind(&snapshot.program_id.0)
@@ -434,6 +465,12 @@ impl WebWrite<'_> {
         .bind(self.collector.as_str())
         .bind(metadata.to_string())
         .bind(&endpoint.content_hash)
+        .bind(endpoint.structural_hash.as_deref())
+        .bind(
+            endpoint
+                .simhash
+                .map(|simhash| simhash.to_be_bytes().to_vec()),
+        )
         .bind(self.run_id)
         .execute(&mut *connection)
         .await?;
