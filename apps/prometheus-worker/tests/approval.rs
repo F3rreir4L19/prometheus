@@ -98,7 +98,7 @@ fn signed_confirmations_consume_once_and_forgeries_fail() -> Result<()> {
             let pool = sqlx::SqlitePool::connect(&format!("sqlite://{}", db.display())).await?;
             sqlx::query(
                 "INSERT INTO candidate_findings (id, program_id, asset_id, finding_type, state, created_at, triage_version)
-                 SELECT 'cand', program_id, id, 'new_asset', 'human_review_required', 11, 'none' FROM assets LIMIT 1",
+                 SELECT 'cand', program_id, id, 'new_asset', 'candidate', 11, 'none' FROM assets LIMIT 1",
             )
             .execute(&pool)
             .await?;

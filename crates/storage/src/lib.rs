@@ -2,11 +2,15 @@
 
 mod approvals;
 mod backup;
+mod calibration;
 mod clusters;
 mod contention;
+mod findings;
+mod metrics;
 mod passive;
 mod passive_admission;
 mod publication;
+mod reports;
 mod triage;
 mod web;
 
@@ -19,6 +23,11 @@ pub use backup::{
     BackupFault, BackupManifest, HistoryReport, MigrationEntry, RestoreReport, TableDigest,
     BACKUP_FORMAT,
 };
+pub use calibration::{
+    calibration_report, record_disposition, record_verdict, AnalyzerCalibration, CalibrationFault,
+    CalibrationReport, Disposition, DispositionRow, Rate, RecordedDisposition, RecordedVerdict,
+    Verdict, MIN_CALIBRATION_SAMPLE,
+};
 pub use clusters::{
     rebuild_dom_clusters, split_dom_membership, ClusterReport, DOM_CLUSTER_RADIUS,
     DOM_CLUSTER_VERSION,
@@ -26,6 +35,16 @@ pub use clusters::{
 pub use contention::{
     contention_report, is_busy_error, record_write_outcome, ContentionReport, OperationCounts,
     WriteOutcome, MIN_SAMPLE_WRITES,
+};
+pub use findings::{
+    advance_candidate, attach_evidence, correlate_candidate, needs_approval, open_candidate,
+    plan_transition, state_label, AttachedEvidence, CandidateInput, CandidateTransition,
+    CorrelationReport, Corroboration, EvidenceInput, FindingFault, OpenedCandidate,
+    Reproducibility, SourceEvidence, TransitionRecord, MIN_INDEPENDENT_SOURCES,
+};
+pub use metrics::{
+    dashboard_metrics, ApprovalCounts, CollectorMetrics, DashboardMetrics, DatabaseMetrics,
+    ModelSpend, ProgramMetrics, StateCount, MAX_WINDOW_DAYS,
 };
 pub use passive::{
     last_collector_observed_at, record_collector_run, record_passive_run, replay_collector_run,
@@ -36,6 +55,11 @@ pub use passive_admission::{
     admit_passive_collection, defer_passive_provider, finish_passive_dispatch, PassiveRateTime,
 };
 pub use publication::publish_reviewed_scope;
+pub use reports::{
+    load_report, save_report_draft, CitedEvidence, ClaimSection, DraftClaim, ReportDraft,
+    ReportFault, ReportView, SavedDraft, MAX_CLAIMS, MAX_CLAIM_CHARS, MAX_CLAIM_EVIDENCE,
+    MAX_TITLE_CHARS,
+};
 pub use triage::{triage_candidate, HoldReason, TriageConfig, TriageOutcome};
 pub use web::{record_web_run, WebRunAudit, WebRunInput, MAX_WEB_ENDPOINTS};
 
@@ -90,14 +114,14 @@ pub enum StorageError {
     DeltaLimit,
     #[error("passive provider admission is rate limited")]
     PassiveRateLimited,
-    #[error("approval request is invalid or its review does not exist")]
-    InvalidApproval,
     #[error("web inventory contains a malformed or unauthorized endpoint")]
     UnauthorizedEndpoint,
     #[error("reviewer identifier is invalid")]
     InvalidReviewer,
     #[error("observation has no live membership in that cluster")]
     NoLiveMembership,
+    #[error("approval request is invalid or its review does not exist")]
+    InvalidApproval,
     #[error("invalid live collector provenance")]
     InvalidCollector,
     #[error("could not encode or decode storage metadata")]
@@ -110,6 +134,14 @@ pub enum StorageError {
     Io(#[from] std::io::Error),
     #[error("backup failed verification: {0:?}")]
     InvalidBackup(BackupFault),
+    #[error("finding operation refused: {0:?}")]
+    Finding(FindingFault),
+    #[error("report draft refused: {0:?}")]
+    Report(ReportFault),
+    #[error("calibration record refused: {0:?}")]
+    Calibration(CalibrationFault),
+    #[error("metrics window must be 1 to 365 days")]
+    InvalidWindow,
 }
 
 impl From<serde_json::Error> for StorageError {

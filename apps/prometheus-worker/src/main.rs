@@ -12,12 +12,16 @@ use scope_engine::Verdict;
 use serde::Serialize;
 
 mod approval;
+mod calibration;
 mod clusters;
 mod control;
+mod dashboard;
 mod database;
 mod eval;
+mod finding;
 mod passive;
 mod platforms;
+mod report;
 mod web;
 
 #[derive(Parser)]
@@ -49,20 +53,28 @@ enum Command {
     ImportPlatformScope(platforms::ImportArgs),
     /// Synchronize a local or passive provider inventory and calculate deltas.
     PassiveSync(passive::SyncArgs),
-    /// Issue review approvals and apply signed confirmations from the control plane.
-    Approval(approval::ApprovalArgs),
-    /// Serve the loopback review API that applies signed confirmations.
-    ServeReview(approval::ServeReviewArgs),
     /// Import katana JSONL or HAR into the offline endpoint inventory.
     WebInventory(web::WebArgs),
     /// Place fingerprinted pages into reversible DOM clusters, or split a false merge.
     WebClusters(clusters::ClusterArgs),
     /// Reproduce the DOM clustering calibration on the labeled synthetic corpus.
     ClusterEval(eval::EvalArgs),
+    /// Issue review approvals and apply signed confirmations from the control plane.
+    Approval(approval::ApprovalArgs),
+    /// Serve the loopback review API that applies signed confirmations.
+    ServeReview(approval::ServeReviewArgs),
     /// Send periodic signed heartbeats to the control plane.
     Heartbeat(control::HeartbeatArgs),
     /// Back up, verify and restore the local database, and run timed restore drills.
     Db(database::DbArgs),
+    /// Open candidate findings, cite evidence and step them through review.
+    Finding(finding::FindingArgs),
+    /// Save report drafts whose claims cite evidence, and render them for review.
+    Report(report::ReportArgs),
+    /// Write the operator dashboard: aggregated figures only, as static HTML or JSON.
+    Dashboard(dashboard::DashboardArgs),
+    /// Compare analysis dispositions with human verdicts (ADR 0015).
+    Calibration(calibration::CalibrationArgs),
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -149,6 +161,12 @@ async fn main() -> Result<()> {
             targets,
             action,
         } => shadow(&scope, &targets, action.into()),
+        Command::ImportPlatformScope(args) => platforms::import(args).await,
+        Command::WebInventory(args) => web::inventory(args).await,
+        Command::WebClusters(args) => clusters::run(args).await,
+        Command::ClusterEval(args) => eval::run(args),
+        Command::Approval(args) => approval::run(args).await,
+        Command::ServeReview(args) => approval::serve(args).await,
         Command::PublishScope { scope, db } => {
             let result = passive::publish_scope(&scope, &db).await;
             database::track(Some(&db), "publish-scope", result).await
@@ -158,14 +176,12 @@ async fn main() -> Result<()> {
             let result = passive::sync(args).await;
             database::track(db.as_deref(), "passive-sync", result).await
         }
-        Command::ImportPlatformScope(args) => platforms::import(args).await,
-        Command::Approval(args) => approval::run(args).await,
-        Command::ServeReview(args) => approval::serve(args).await,
-        Command::WebInventory(args) => web::inventory(args).await,
-        Command::WebClusters(args) => clusters::run(args).await,
-        Command::ClusterEval(args) => eval::run(args),
         Command::Heartbeat(args) => control::heartbeat(args).await,
         Command::Db(args) => database::run(args).await,
+        Command::Finding(args) => finding::run(args).await,
+        Command::Report(args) => report::run(args).await,
+        Command::Dashboard(args) => dashboard::run(args).await,
+        Command::Calibration(args) => calibration::run(args).await,
     }
 }
 

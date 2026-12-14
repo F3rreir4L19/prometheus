@@ -6,6 +6,7 @@ pub mod eval;
 pub mod passive;
 pub mod redact;
 pub mod route;
+pub mod secrets;
 pub mod triage;
 pub mod web;
 

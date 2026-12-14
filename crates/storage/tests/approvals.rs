@@ -55,7 +55,7 @@ async fn setup(dir: &tempfile::TempDir) -> anyhow::Result<SqlitePool> {
         .await?;
     sqlx::query(
         "INSERT INTO candidate_findings (id, program_id, asset_id, finding_type, state, created_at, triage_version)
-         VALUES ('cand', 'lab', ?, 'new_asset', 'human_review_required', 5, 'none')",
+         VALUES ('cand', 'lab', ?, 'new_asset', 'candidate', 5, 'none')",
     )
     .bind(asset)
     .execute(&pool)
