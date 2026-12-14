@@ -144,7 +144,7 @@ O `passive-sync` com provedores (`crtsh`, `subfinder`) acessa serviços externos
 
 ## Verificação das unidades
 
-As seis unidades passam em `systemd-analyze verify`. A exposição medida por `systemd-analyze security` é 0,4 no backup e no painel, 1,1 na API de revisão e 1,2 no heartbeat. Antes de liberar, rode no FX-6300:
+As seis unidades passam em `systemd-analyze verify`, e `make verify-units` falha se a exposição de alguma passar de 2,0. A exposição medida por `systemd-analyze security` é 0,4 no backup e no painel, 1,1 na API de revisão e 1,2 no heartbeat. Antes de liberar, rode no FX-6300:
 
 ```sh
 for unit in /etc/systemd/system/prometheus-*.service; do
