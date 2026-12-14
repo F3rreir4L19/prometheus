@@ -13,6 +13,7 @@ use serde::Serialize;
 
 mod clusters;
 mod control;
+mod eval;
 mod passive;
 mod web;
 
@@ -47,6 +48,8 @@ enum Command {
     WebInventory(web::WebArgs),
     /// Place fingerprinted pages into reversible DOM clusters, or split a false merge.
     WebClusters(clusters::ClusterArgs),
+    /// Reproduce the DOM clustering calibration on the labeled synthetic corpus.
+    ClusterEval(eval::EvalArgs),
     /// Send periodic signed heartbeats to the control plane.
     Heartbeat(control::HeartbeatArgs),
 }
@@ -106,6 +109,7 @@ async fn main() -> Result<()> {
         Command::PassiveSync(args) => passive::sync(args).await,
         Command::WebInventory(args) => web::inventory(args).await,
         Command::WebClusters(args) => clusters::run(args).await,
+        Command::ClusterEval(args) => eval::run(args),
         Command::Heartbeat(args) => control::heartbeat(args).await,
     }
 }

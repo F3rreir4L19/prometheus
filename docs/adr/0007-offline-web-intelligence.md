@@ -1,6 +1,6 @@
 # ADR 0007 · Inteligência web offline
 
-**Status** Aceita para o M3. Formas de rota valem a partir do M3a, o inventário a partir do M3b e a similaridade a partir do M3c. A seção final orienta o M3d.
+**Status** Aceita e implementada no M3: formas de rota (M3a), inventário (M3b), similaridade e clusters (M3c) e calibração (M3d).
 
 O M3 organiza endpoints, JS e páginas já observados para que a triagem enxergue novidade sem ler duplicatas. Toda análise roda sobre arquivos locais e não abre conexões. Nenhuma saída analítica autoriza destino, amplia escopo ou substitui uma observação.
 
@@ -60,10 +60,11 @@ Corpos HTML recebem, no momento do import, um fingerprint `dom-structure/1` calc
 
 **Parser.** O benchmark comparou o tokenizer do `html5ever` 0.40.1 com o `tl` 0.7.8 em casos adversariais e numa página sintética de 2 MiB. O `tl` tratou como estrutura tags dentro de `<script>`, `<textarea>` e CDATA, o que deixaria um script controlar o fingerprint, e contém 52 blocos `unsafe`. O `html5ever` seguiu a especificação em todos os casos e levou cerca de 37 ms por página (contra 27 ms do `tl`). Usamos só o tokenizer do `html5ever`, sem árvore, informando os elementos de texto bruto. O `lol_html` 3 ficou fora: sua API é de reescrita e traz dependências de seletores CSS.
 
-**Clusters `dom-cluster/1`.** Agrupamento por líder com raio de Hamming 3, por programa. A atribuição é incremental: `web-clusters rebuild` posiciona só as observações sem participação viva e nunca reembaralha as existentes. Um cluster novo tem como líder a primeira observação que o fundou. Clusters, participações e decisões são append-only. Uma participação só recebe o instante de remoção, uma vez.
+**Clusters.** Agrupamento por líder, por programa, dentro de um raio de Hamming. `dom-cluster/1` usou raio 3. A versão vigente, `dom-cluster/2`, usa raio 5, calibrado no M3d. A atribuição é incremental: `web-clusters rebuild` posiciona só as observações sem participação viva e nunca reembaralha as existentes. Um cluster novo tem como líder a primeira observação que o fundou. Clusters, participações e decisões são append-only. Uma participação só recebe o instante de remoção, uma vez.
 
-**Reversão.** `web-clusters split` fecha a participação, registra o revisor em `dedup_overrides` e mantém a observação intacta. A reconstrução seguinte respeita a decisão: a observação não volta ao cluster de onde saiu e pode fundar outro. O histórico mostra as duas participações, e cada cluster mantém sua `algorithm_version`. O raio 3 é conservador e será calibrado no M3d.
+**Reversão.** `web-clusters split` fecha a participação, registra o revisor em `dedup_overrides` e mantém a observação intacta. A reconstrução seguinte respeita a decisão: a observação não volta ao cluster de onde saiu e pode fundar outro. O histórico mostra as duas participações, e cada cluster mantém sua `algorithm_version`. 
+## Avaliação (M3d)
 
-## Próximas fatias
+O corpus sintético `dom-corpus/1` (10 templates rotulados, layout comum, listas de tamanho variável, blocos opcionais e pares estruturalmente próximos) mede falsos merges e falsos splits por raio. `cluster-eval` reproduz a tabela publicada em [docs/research/2026-12-12-dom-cluster-calibration.md](../research/2026-12-12-dom-cluster-calibration.md). O raio 5 não teve falso merge em nenhuma das 20 seeds, com 2 bits de margem, e elevou o recall médio de 0,334 para 0,452 em relação ao raio 3. O teste de calibração fixa esse resultado, e o teste de reversão demonstra o fluxo de separação sobre o banco sem apagar observações.
 
-- **M3d, avaliação:** corpus sintético rotulado que publica falsos merges e falsos splits por versão de algoritmo e demonstra a reversão.
+Uma mudança futura de fingerprint ou de raio entra como nova versão e deve ser medida com o mesmo comando antes de ser adotada.

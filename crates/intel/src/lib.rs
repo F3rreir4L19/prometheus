@@ -2,6 +2,7 @@
 //! Provider I/O is deferred.
 
 pub mod dom;
+pub mod eval;
 pub mod passive;
 pub mod redact;
 pub mod route;
