@@ -88,6 +88,8 @@ pub enum StorageError {
     InvalidTime(#[from] std::num::TryFromIntError),
     #[error("clock is outside the supported Unix range")]
     Clock(#[from] std::time::SystemTimeError),
+    #[error("could not create the database file")]
+    CreateDatabase(#[source] std::io::Error),
     #[error("file-backed SQLite requires WAL mode")]
     WalUnavailable,
     #[error("scope revision is inactive or does not match the published document")]
@@ -171,6 +173,7 @@ fn stable_id(label: &str, fields: &[&str]) -> String {
 }
 
 pub async fn open_local(path: &Path) -> Result<SqlitePool, StorageError> {
+    create_private(path)?;
     let options = options()
         .filename(path)
         .create_if_missing(true)
@@ -188,6 +191,20 @@ pub async fn open_local(path: &Path) -> Result<SqlitePool, StorageError> {
     }
     MIGRATOR.run(&pool).await?;
     Ok(pool)
+}
+
+/// Create a missing database file readable by its owner only, whatever the caller's umask. SQLite
+/// gives the `-wal` and `-shm` files the database file's permissions.
+fn create_private(path: &Path) -> Result<(), StorageError> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    match options.open(path) {
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(StorageError::CreateDatabase(error)),
+    }
 }
 
 pub async fn open_in_memory() -> Result<SqlitePool, StorageError> {

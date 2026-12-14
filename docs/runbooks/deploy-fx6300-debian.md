@@ -22,35 +22,10 @@ sudo install -o root -g prometheus -m 0640 lab-scope.yaml shadow-targets.txt /et
 
 ## Unidade offline M0
 
-Grave em `/etc/systemd/system/prometheus-shadow.service`.
+A unidade fica em [`deploy/fx6300/systemd/prometheus-shadow.service`](../../deploy/fx6300/systemd/prometheus-shadow.service), com o mesmo sandbox das outras: sem rede, sem banco e com o sistema de arquivos só para leitura.
 
-```ini
-[Unit]
-Description=Prometheus shadow scope audit
-
-[Service]
-Type=oneshot
-User=prometheus
-Group=prometheus
-StateDirectory=prometheus-worker
-StateDirectoryMode=0700
-UMask=0077
-ExecStart=/usr/local/bin/prometheus-worker shadow-mode --scope /etc/prometheus-worker/lab-scope.yaml --targets /etc/prometheus-worker/shadow-targets.txt --action http
-MemoryMax=3G
-TasksMax=32
-TimeoutStartSec=30s
-NoNewPrivileges=true
-ProtectSystem=strict
-ProtectHome=true
-PrivateTmp=true
-PrivateDevices=true
-ProtectKernelTunables=true
-ProtectKernelModules=true
-ProtectControlGroups=true
-RestrictSUIDSGID=true
-CapabilityBoundingSet=
-RestrictAddressFamilies=AF_UNIX
-IPAddressDeny=any
+```sh
+sudo install -o root -g root -m 0644 deploy/fx6300/systemd/prometheus-shadow.service /etc/systemd/system/
 ```
 
 ```sh
@@ -61,6 +36,15 @@ sudo journalctl -u prometheus-shadow.service -n 30 --no-pager
 ```
 
 O Shadow Mode usa somente o binário do workspace e as fixtures. Instale futuras dependências externas apenas após revisão do manifesto com origem, versão, SHA-256, arquitetura e classe de intrusividade. A unidade M0 impede acesso IP.
+
+## Primeira carga
+
+Publique o escopo revisado como o usuário `prometheus`. O worker cria o banco com permissão `0600`, e os arquivos `-wal` e `-shm` herdam essa permissão.
+
+```sh
+sudo install -d -o prometheus -g prometheus -m 0700 /var/lib/prometheus-worker
+sudo -u prometheus prometheus-worker publish-scope --scope /etc/prometheus-worker/<escopo-revisado>.yaml --db /var/lib/prometheus-worker/prometheus.sqlite
+```
 
 ## Backup e recuperação de SQLite WAL
 
@@ -144,7 +128,7 @@ O `passive-sync` com provedores (`crtsh`, `subfinder`) acessa serviços externos
 
 ## Verificação das unidades
 
-As seis unidades passam em `systemd-analyze verify`, e `make verify-units` falha se a exposição de alguma passar de 2,0. A exposição medida por `systemd-analyze security` é 0,4 no backup e no painel, 1,1 na API de revisão e 1,2 no heartbeat. Antes de liberar, rode no FX-6300:
+As sete unidades passam em `systemd-analyze verify`, e `make verify-units` falha se a exposição de alguma passar de 2,0. A exposição medida por `systemd-analyze security` é 0,4 no Shadow Mode, no backup e no painel, 1,1 na API de revisão e 1,2 no heartbeat. Antes de liberar, rode no FX-6300:
 
 ```sh
 for unit in /etc/systemd/system/prometheus-*.service; do
@@ -153,4 +137,10 @@ done
 systemctl list-timers 'prometheus-*'
 ```
 
-O sandbox (filtro de syscalls `@system-service` sem `@privileged` e `@resources`, `MemoryDenyWriteExecute`, `ProtectProc`, `RestrictNamespaces`) foi exercitado com `systemd-run` no ambiente de desenvolvimento. Backup, exercício, contenção, painel e `serve-review` funcionaram, e o heartbeat chegou até a conexão de rede. Uma falha com `status=31/SYS` ou `226/NAMESPACE` no journal indica que o kernel ou o systemd do host precisa de ajuste. Nesse caso, registre a syscall negada antes de afrouxar qualquer restrição.
+Este runbook foi executado de ponta a ponta como root num Ubuntu 26.04 com systemd 259 (WSL), com dados sintéticos:
+- **Instalação:** usuário de sistema, pastas e segredos gerados no host.
+- **Unidades:** backup com exercício e contenção, painel, Shadow Mode e `serve-review`, que respondeu 400 a um envelope inválido.
+- **Heartbeat:** o filtro de IP barrou o controle apontado para loopback, e o listener não recebeu conexão.
+- **Recuperação real:** parar, quarentena, verificação, restauração e religar, com o backup seguinte passando.
+
+Ficaram fora o `tailscale serve`, o Grant e o hardware do FX-6300. Uma falha com `status=31/SYS` ou `226/NAMESPACE` no journal indica que o kernel ou o systemd do host precisa de ajuste. Nesse caso, registre a syscall negada antes de afrouxar qualquer restrição.
