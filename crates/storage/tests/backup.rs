@@ -267,6 +267,63 @@ async fn backups_from_unknown_migrations_are_refused() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn mutable_but_undeletable_rows_are_checked_by_key() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let live = dir.path().join("live.sqlite");
+    let pool = open_local(&live).await?;
+    seed(&pool, 2).await?;
+    sqlx::raw_sql(
+        "CREATE TABLE ledger (id TEXT PRIMARY KEY NOT NULL, state TEXT NOT NULL);
+         CREATE TRIGGER ledger_no_delete BEFORE DELETE ON ledger
+         BEGIN SELECT RAISE(ABORT, 'ledger rows are kept'); END;
+         INSERT INTO ledger VALUES ('l1', 'pending'), ('l2', 'pending');",
+    )
+    .execute(&pool)
+    .await?;
+    let backup = dir.path().join("backup.sqlite");
+    let manifest = create_backup(&pool, &backup, clock).await?;
+    let restored = dir.path().join("restored.sqlite");
+    restore_backup(&backup, &manifest, &restored).await?;
+
+    // State changes after the snapshot are legitimate for a delete-only guard.
+    sqlx::query("UPDATE ledger SET state = 'consumed' WHERE id = 'l1'")
+        .execute(&pool)
+        .await?;
+    let history = check_history(&live, &restored).await?;
+    assert!(history.identity_tables.contains(&"ledger".to_owned()));
+    assert!(!history.append_only_tables.contains(&"ledger".to_owned()));
+    // tool_runs is guarded only conditionally (WHEN on its own line), so it is not checked.
+    assert!(!history.append_only_tables.contains(&"tool_runs".to_owned()));
+    assert!(!history.identity_tables.contains(&"tool_runs".to_owned()));
+
+    sqlx::raw_sql("DROP TRIGGER ledger_no_delete; DELETE FROM ledger WHERE id = 'l2';")
+        .execute(&pool)
+        .await?;
+    assert_eq!(
+        fault(check_history(&live, &restored).await),
+        Some(BackupFault::History)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_competing_restore_never_removes_another_partial_file() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let pool = open_local(&dir.path().join("live.sqlite")).await?;
+    seed(&pool, 2).await?;
+    let backup = dir.path().join("backup.sqlite");
+    let manifest = create_backup(&pool, &backup, clock).await?;
+    let partial = dir.path().join(".restored.sqlite.partial");
+    fs::write(&partial, b"owned by another restore")?;
+    assert!(matches!(
+        restore_backup(&backup, &manifest, &dir.path().join("restored.sqlite")).await,
+        Err(StorageError::Io(_))
+    ));
+    assert_eq!(fs::read(&partial)?, b"owned by another restore");
+    Ok(())
+}
+
 /// Child half of the crash drill: commits audit rows one by one and reports each commit.
 #[tokio::test]
 async fn crash_drill_child() -> Result<()> {

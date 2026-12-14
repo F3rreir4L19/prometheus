@@ -88,7 +88,10 @@ pub struct RestoreReport {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct HistoryReport {
+    /// Tables whose rows must survive unchanged.
     pub append_only_tables: Vec<String>,
+    /// Tables whose rows may change but whose keys must survive.
+    pub identity_tables: Vec<String>,
     pub rows_checked: u64,
 }
 
@@ -196,8 +199,10 @@ pub async fn restore_backup(
         refuse_existing(&with_suffix(dest, sidecar))?;
     }
     let partial = partial_path(dest)?;
+    // Reserved before the cleanup scope: a competing restore that cannot create the partial
+    // file must not delete the one owned by this invocation.
+    let mut out = create_private(&partial)?;
     let result = async {
-        let mut out = create_private(&partial)?;
         let mut input = File::open(backup)?;
         let mut hash = blake3::Hasher::new();
         let mut bytes = 0u64;
@@ -238,10 +243,13 @@ pub async fn restore_backup(
     })
 }
 
-/// Confirm that every row of every append-only table in `restored` still exists in `live`.
+/// Confirm that nothing protected from deletion in `restored` is missing from `live`.
 ///
-/// Append-only tables are those with an unconditional `BEFORE DELETE` trigger that aborts, so
-/// tables added by later migrations are covered without listing them here.
+/// Tables are classified by their triggers, so tables created by later migrations are covered
+/// without listing them here. An unconditional `BEFORE DELETE` trigger that aborts protects row
+/// identity: every primary key of the copy must still exist. If an unconditional `BEFORE UPDATE`
+/// trigger also protects every column, the whole row must still exist unchanged. Tables guarded
+/// only by conditional (`WHEN`) or column (`UPDATE OF`) triggers are not checked.
 pub async fn check_history(live: &Path, restored: &Path) -> Result<HistoryReport, StorageError> {
     let mut connection = SqliteConnection::connect_with(
         &SqliteConnectOptions::new()
@@ -254,29 +262,55 @@ pub async fn check_history(live: &Path, restored: &Path) -> Result<HistoryReport
         .bind(target)
         .execute(&mut connection)
         .await?;
-    let tables: Vec<String> = sqlx::query_scalar(
-        "SELECT DISTINCT tbl_name FROM restored.sqlite_master
-         WHERE type = 'trigger'
-           AND upper(sql) LIKE '%BEFORE DELETE ON%'
-           AND upper(sql) LIKE '%RAISE(ABORT%'
-           AND upper(sql) NOT LIKE '% WHEN %'
-         ORDER BY tbl_name",
+    let triggers: Vec<(String, String)> = sqlx::query_as(
+        "SELECT tbl_name, sql FROM restored.sqlite_master
+         WHERE type = 'trigger' AND sql IS NOT NULL ORDER BY tbl_name, name",
     )
     .fetch_all(&mut connection)
     .await?;
+    // (table, no unconditional delete, no unconditional update)
+    let mut guards: Vec<(String, bool, bool)> = Vec::new();
+    for (table, sql) in &triggers {
+        let (delete, update) = match guard(sql) {
+            Some(Guard::Delete) => (true, false),
+            Some(Guard::Update) => (false, true),
+            None => continue,
+        };
+        match guards.iter_mut().find(|(name, _, _)| name == table) {
+            Some(entry) => {
+                entry.1 |= delete;
+                entry.2 |= update;
+            }
+            None => guards.push((table.clone(), delete, update)),
+        }
+    }
+    let mut append_only_tables = Vec::new();
+    let mut identity_tables = Vec::new();
     let mut rows_checked = 0;
-    for table in &tables {
-        let columns: Vec<String> =
-            sqlx::query_scalar("SELECT name FROM pragma_table_info(?1, 'restored') ORDER BY cid")
-                .bind(table)
-                .fetch_all(&mut connection)
-                .await?;
-        let list = columns
+    for (table, delete, update) in guards {
+        if !delete {
+            continue;
+        }
+        let columns: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT name, pk FROM pragma_table_info(?1, 'restored') ORDER BY pk, cid",
+        )
+        .bind(&table)
+        .fetch_all(&mut connection)
+        .await?;
+        let selected: Vec<&String> = columns
+            .iter()
+            .filter(|(_, pk)| update || *pk > 0)
+            .map(|(name, _)| name)
+            .collect();
+        if selected.is_empty() {
+            continue;
+        }
+        let list = selected
             .iter()
             .map(|column| quote_identifier(column))
             .collect::<Vec<_>>()
             .join(", ");
-        let name = quote_identifier(table);
+        let name = quote_identifier(&table);
         let (missing, rows): (i64, i64) = sqlx::query_as(&format!(
             "SELECT
                 (SELECT count(*) FROM (SELECT {list} FROM restored.{name}
@@ -290,12 +324,46 @@ pub async fn check_history(live: &Path, restored: &Path) -> Result<HistoryReport
             return Err(StorageError::InvalidBackup(BackupFault::History));
         }
         rows_checked += u64::try_from(rows)?;
+        if update {
+            append_only_tables.push(table);
+        } else {
+            identity_tables.push(table);
+        }
     }
     connection.close().await?;
     Ok(HistoryReport {
-        append_only_tables: tables,
+        append_only_tables,
+        identity_tables,
         rows_checked,
     })
+}
+
+/// What a single unconditional, aborting trigger forbids.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Guard {
+    Delete,
+    Update,
+}
+
+fn guard(sql: &str) -> Option<Guard> {
+    // Whitespace, including newlines before WHEN, is normalized before matching.
+    let normalized = sql
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_uppercase()
+        .replace("RAISE (", "RAISE(")
+        .replace("( ABORT", "(ABORT");
+    if !normalized.contains("RAISE(ABORT") || normalized.contains(" WHEN ") {
+        return None;
+    }
+    if normalized.contains(" BEFORE DELETE ON ") {
+        Some(Guard::Delete)
+    } else if normalized.contains(" BEFORE UPDATE ON ") {
+        Some(Guard::Update)
+    } else {
+        None
+    }
 }
 
 fn compare(inspection: &Inspection, manifest: &BackupManifest) -> Result<(), StorageError> {
@@ -507,4 +575,30 @@ fn sync_parent(path: &Path) -> Result<(), StorageError> {
     #[cfg(not(unix))]
     let _ = path;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{guard, Guard};
+
+    #[test]
+    fn conditional_triggers_are_not_guards_whatever_the_whitespace() {
+        assert_eq!(
+            guard("CREATE TRIGGER t BEFORE DELETE ON x\nBEGIN SELECT RAISE(ABORT, 'no'); END"),
+            Some(Guard::Delete)
+        );
+        assert_eq!(
+            guard("CREATE TRIGGER t BEFORE  UPDATE\tON x BEGIN SELECT RAISE (ABORT, 'no'); END"),
+            Some(Guard::Update)
+        );
+        for conditional in [
+            "CREATE TRIGGER t BEFORE DELETE ON x\nWHEN OLD.k = 1\nBEGIN SELECT RAISE(ABORT, 'no'); END",
+            "CREATE TRIGGER t BEFORE DELETE ON x\tWHEN\tOLD.k = 1 BEGIN SELECT RAISE(ABORT, 'no'); END",
+            "CREATE TRIGGER t BEFORE UPDATE OF k ON x BEGIN SELECT RAISE(ABORT, 'no'); END",
+            "CREATE TRIGGER t AFTER DELETE ON x BEGIN SELECT RAISE(ABORT, 'no'); END",
+            "CREATE TRIGGER t BEFORE DELETE ON x BEGIN SELECT RAISE(IGNORE); END",
+        ] {
+            assert_eq!(guard(conditional), None, "{conditional}");
+        }
+    }
 }
