@@ -16,5 +16,6 @@
 | Supressão de novidade por false merge | Associação reversível e versão de algoritmo | Caso rotulado com reversão prevista em M3 |
 | Achado promovido por modelo ou sem revisão humana | Evidência só cita observação e herda o coletor como fonte; duas fontes distintas; passos humanos exigem aprovação consumida para o hash exato; nenhum comando de submissão | Testes `findings` do storage e do worker (ADR 0012) |
 | Relatório com afirmação sem prova, segredo vazado ou submissão automática | Toda afirmação cita evidência do candidato; detector de segredos antes de persistir; rascunhos selados; aprovação de submissão presa ao rascunho; nenhum comando de submissão | Testes `reports` do storage e do worker (ADR 0013) |
+| Painel copiado para fora do nó expõe alvos ou evidência | Métricas só agregadas; HTML estático sem script nem recurso externo, com CSP `default-src 'none'` | Testes `metrics` e `dashboard` conferem ausência de hosts, títulos e IDs (ADR 0014) |
 
 O risco residual inclui comprometimento de administrador, política manual mal revisada, dados mal classificados e perda simultânea do host e do backup. Preserve registros redigidos para investigação e confirme mudanças de autoridade com revisão humana.

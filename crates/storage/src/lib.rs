@@ -1,6 +1,7 @@
 //! SQLite metadata and append-only audit. Database files must be on a local filesystem.
 
 mod findings;
+mod metrics;
 mod passive;
 mod passive_admission;
 mod publication;
@@ -11,6 +12,10 @@ pub use findings::{
     plan_transition, state_label, AttachedEvidence, CandidateInput, CandidateTransition,
     CorrelationReport, Corroboration, EvidenceInput, FindingFault, OpenedCandidate,
     Reproducibility, SourceEvidence, TransitionRecord, MIN_INDEPENDENT_SOURCES,
+};
+pub use metrics::{
+    dashboard_metrics, ApprovalCounts, CollectorMetrics, DashboardMetrics, DatabaseMetrics,
+    ModelSpend, ProgramMetrics, StateCount, MAX_WINDOW_DAYS,
 };
 pub use passive::{
     last_collector_observed_at, record_collector_run, record_passive_run, replay_collector_run,
@@ -84,6 +89,8 @@ pub enum StorageError {
     Finding(FindingFault),
     #[error("report draft refused: {0:?}")]
     Report(ReportFault),
+    #[error("metrics window must be 1 to 365 days")]
+    InvalidWindow,
 }
 
 impl From<serde_json::Error> for StorageError {

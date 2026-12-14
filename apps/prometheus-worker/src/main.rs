@@ -12,6 +12,7 @@ use scope_engine::{ScopeEngine, Verdict};
 use serde::Serialize;
 
 mod control;
+mod dashboard;
 mod finding;
 mod passive;
 mod report;
@@ -49,6 +50,8 @@ enum Command {
     Finding(finding::FindingArgs),
     /// Save report drafts whose claims cite evidence, and render them for review.
     Report(report::ReportArgs),
+    /// Write the operator dashboard: aggregated figures only, as static HTML or JSON.
+    Dashboard(dashboard::DashboardArgs),
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -107,6 +110,7 @@ async fn main() -> Result<()> {
         Command::Heartbeat(args) => control::heartbeat(args).await,
         Command::Finding(args) => finding::run(args).await,
         Command::Report(args) => report::run(args).await,
+        Command::Dashboard(args) => dashboard::run(args).await,
     }
 }
 
