@@ -1,7 +1,9 @@
 //! `db backup | verify | restore | drill`: online backups and timed restore drills.
 
 use std::{
+    fmt::Display,
     fs,
+    io::{self, Write},
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -299,6 +301,24 @@ async fn drill(db: &Path, backups: &Path, rpo_limit: u64, rto_limit: u64) -> Res
 }
 
 fn print(value: &impl Serialize) -> Result<()> {
-    println!("{}", serde_json::to_string(value)?);
+    emit(serde_json::to_string(value)?)
+}
+
+/// Write text to stdout. Unlike `print!`, a closed or full stdout is an error, not a panic, so
+/// the write counter still sees how the command ended.
+pub fn emit_text(text: &str) -> Result<()> {
+    let mut stdout = io::stdout().lock();
+    stdout.write_all(text.as_bytes())?;
+    stdout.flush()?;
     Ok(())
+}
+
+/// Write one line to stdout; see [`emit_text`].
+pub fn emit(line: impl Display) -> Result<()> {
+    emit_text(&format!("{line}\n"))
+}
+
+/// Write one line after a committed write: a failure here never counts as a failed write.
+pub fn emit_committed(line: impl Display) -> Result<()> {
+    after_commit(emit(line))
 }

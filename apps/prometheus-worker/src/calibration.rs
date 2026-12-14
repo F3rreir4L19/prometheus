@@ -11,7 +11,7 @@ use storage::{
     Disposition, Verdict,
 };
 
-use crate::database::after_commit;
+use crate::database::{emit, emit_committed};
 
 #[derive(Args)]
 pub struct CalibrationArgs {
@@ -106,6 +106,7 @@ impl CalibrationArgs {
 }
 
 pub async fn run(args: CalibrationArgs) -> Result<()> {
+    let written = args.written_database().is_some();
     let output = match args.command {
         CalibrationCommand::Disposition {
             db,
@@ -122,7 +123,7 @@ pub async fn run(args: CalibrationArgs) -> Result<()> {
                 unix_time_seconds,
             )
             .await?;
-            after_commit(serde_json::to_string(&recorded).map_err(Into::into))?
+            serde_json::to_string(&recorded)?
         }
         CalibrationCommand::Verdict {
             db,
@@ -139,13 +140,16 @@ pub async fn run(args: CalibrationArgs) -> Result<()> {
                 unix_time_seconds,
             )
             .await?;
-            after_commit(serde_json::to_string(&recorded).map_err(Into::into))?
+            serde_json::to_string(&recorded)?
         }
         CalibrationCommand::Report { db, program } => {
             let pool = existing(&db).await?;
             serde_json::to_string(&calibration_report(&pool, program.as_deref()).await?)?
         }
     };
-    println!("{output}");
-    Ok(())
+    if written {
+        emit_committed(output)
+    } else {
+        emit(output)
+    }
 }

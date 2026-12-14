@@ -26,7 +26,7 @@ use super::{
     active_snapshot_at, database_path, read_bounded, read_discovery, read_scope, sync_fixture,
     SyncArgs, SyncSource,
 };
-use crate::control::ControlSender;
+use crate::{control::ControlSender, database::emit};
 
 const MAX_TOOL_MANIFEST_BYTES: usize = 64 * 1024;
 const MAX_SEEDS: usize = 32;
@@ -507,21 +507,18 @@ impl LiveSync<'_> {
             duplicates: audit.duplicates,
             malformed: audit.malformed,
         };
-        println!(
-            "{}",
-            serde_json::to_string(&LiveReport {
-                scope_snapshot_id: &self.snapshot.0,
-                scope_blake3: digest.as_str(),
-                source: source.as_str(),
-                dry_run: false,
-                inventory,
-                discovery: &self.discovery,
-                completeness: COMPLETENESS,
-                deltas,
-                replayed: run.replayed,
-                failed_collections: audit.failed_collections,
-            })?
-        );
+        emit(serde_json::to_string(&LiveReport {
+            scope_snapshot_id: &self.snapshot.0,
+            scope_blake3: digest.as_str(),
+            source: source.as_str(),
+            dry_run: false,
+            inventory,
+            discovery: &self.discovery,
+            completeness: COMPLETENESS,
+            deltas,
+            replayed: run.replayed,
+            failed_collections: audit.failed_collections,
+        })?)?;
         if let Some(sender) = &self.sender {
             let snapshot =
                 active_snapshot_at(self.gate.pool, self.gate.engine, unix_time_seconds()?).await?;

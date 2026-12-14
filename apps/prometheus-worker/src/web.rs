@@ -8,7 +8,10 @@ use intel::web::{import_har, import_katana, WebImportCounts, MAX_WEB_INPUT_BYTES
 use serde::Serialize;
 use storage::{open_local, record_web_run, unix_time_seconds, WebRunAudit, WebRunInput};
 
-use crate::passive::{read_bounded, read_scope};
+use crate::{
+    database::{emit, emit_committed},
+    passive::{read_bounded, read_scope},
+};
 
 #[derive(Clone, Copy, ValueEnum)]
 pub enum WebSource {
@@ -109,17 +112,18 @@ pub async fn inventory(args: WebArgs) -> Result<()> {
     }
 
     let digest = engine.source_hash().to_hex();
-    println!(
-        "{}",
-        serde_json::to_string(&WebReport {
-            scope_snapshot_id: &snapshot.0,
-            scope_blake3: digest.as_str(),
-            collector: import.collector.as_str(),
-            dry_run: args.dry_run,
-            counts: &import.counts,
-            deltas,
-            replayed,
-        })?
-    );
-    Ok(())
+    let line = serde_json::to_string(&WebReport {
+        scope_snapshot_id: &snapshot.0,
+        scope_blake3: digest.as_str(),
+        collector: import.collector.as_str(),
+        dry_run: args.dry_run,
+        counts: &import.counts,
+        deltas,
+        replayed,
+    })?;
+    if args.dry_run {
+        emit(line)
+    } else {
+        emit_committed(line)
+    }
 }

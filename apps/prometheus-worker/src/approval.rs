@@ -23,7 +23,11 @@ use storage::{
     ReviewerAllowlist,
 };
 
-use crate::{control::ControlSender, database, passive::read_bounded};
+use crate::{
+    control::ControlSender,
+    database::{self, emit},
+    passive::read_bounded,
+};
 
 /// A confirmation older or newer than this is refused before touching the database.
 const MAX_CONFIRMATION_SKEW_SECONDS: u64 = 120;
@@ -212,7 +216,7 @@ pub async fn run(args: ApprovalArgs) -> Result<()> {
                     })
                     .await?;
             }
-            println!("{}", serde_json::to_string(&ticket)?);
+            emit(serde_json::to_string(&ticket)?)?;
         }
         ApprovalAction::Confirm {
             envelope,
@@ -226,7 +230,7 @@ pub async fn run(args: ApprovalArgs) -> Result<()> {
                 key,
             };
             let (status, body) = apply(&api, &read_bounded(&envelope, MAX_ENVELOPE_BYTES)?).await?;
-            println!("{body}");
+            emit(body)?;
             if status != StatusCode::OK {
                 bail!("confirmation refused");
             }
@@ -267,10 +271,7 @@ pub async fn serve(args: ServeReviewArgs) -> Result<()> {
     let listener = tokio::net::TcpListener::bind(args.listen)
         .await
         .context("could not bind the review listener")?;
-    println!(
-        "{}",
-        json!({"listening": listener.local_addr()?.to_string()})
-    );
+    emit(json!({"listening": listener.local_addr()?.to_string()}))?;
     axum::serve(listener, router)
         .await
         .context("review listener failed")

@@ -15,7 +15,7 @@ use storage::{
     ReportDraft, ReportView,
 };
 
-use crate::database::after_commit;
+use crate::database::{emit, emit_committed, emit_text};
 
 const MAX_DRAFT_BYTES: u64 = 512 * 1024;
 
@@ -96,8 +96,7 @@ pub async fn run(args: ReportArgs) -> Result<()> {
             let pool = existing(&db).await?;
             let saved = save_report_draft(&pool, &candidate, &draft, unix_time_seconds).await?;
             // The draft already committed: an output failure is not a failed write.
-            after_commit(serde_json::to_string(&saved).map_err(Into::into))
-                .map(|line| println!("{line}"))?;
+            emit_committed(serde_json::to_string(&saved)?)?;
         }
         ReportCommand::Show {
             db,
@@ -107,8 +106,8 @@ pub async fn run(args: ReportArgs) -> Result<()> {
             let pool = existing(&db).await?;
             let view = load_report(&pool, &candidate).await?;
             match format {
-                Format::Json => println!("{}", serde_json::to_string(&view)?),
-                Format::Markdown => print!("{}", markdown(&view)),
+                Format::Json => emit(serde_json::to_string(&view)?)?,
+                Format::Markdown => emit_text(&markdown(&view))?,
             }
         }
     }

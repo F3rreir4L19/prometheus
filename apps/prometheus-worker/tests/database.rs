@@ -278,6 +278,30 @@ fn review_writes_are_counted_and_reads_are_not() -> Result<()> {
         .output()?;
     let stderr = String::from_utf8_lossy(&unknown_review.stderr);
     assert!(stderr.contains("review does not exist"), "{stderr}");
+    // A write whose output cannot be printed still committed, and is counted as committed.
+    let full = worker()
+        .args([
+            "finding",
+            "open",
+            "--program",
+            "lab-inventory",
+            "--asset",
+            "api.example.com",
+            "--finding-type",
+            "open-redirect",
+            "--triage-version",
+            "rules-1",
+            "--db",
+        ])
+        .arg(&db)
+        .stdout(fs::OpenOptions::new().write(true).open("/dev/full")?)
+        .output()?;
+    let stderr = String::from_utf8_lossy(&full.stderr);
+    assert!(
+        !full.status.success() && !stderr.contains("panicked"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("already committed"), "{stderr}");
     // Reads are never counted, whatever their outcome.
     report(run(&["finding", "show", "--candidate", candidate])?)?;
     report(run(&["calibration", "report"])?)?;
@@ -305,7 +329,7 @@ fn review_writes_are_counted_and_reads_are_not() -> Result<()> {
     let expected = [
         ("approval-issue", 0, 1),
         ("calibration", 1, 0),
-        ("finding", 1, 1),
+        ("finding", 2, 1),
         ("passive-sync", 1, 0),
         ("publish-scope", 1, 0),
         ("web-clusters", 1, 0),

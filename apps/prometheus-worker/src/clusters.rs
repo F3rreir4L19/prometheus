@@ -6,6 +6,8 @@ use anyhow::Result;
 use clap::{Args, Subcommand};
 use storage::{open_local, rebuild_dom_clusters, split_dom_membership, unix_time_seconds};
 
+use crate::database::emit_committed;
+
 #[derive(Args)]
 pub struct ClusterArgs {
     #[arg(long)]
@@ -44,7 +46,7 @@ pub async fn run(args: ClusterArgs) -> Result<()> {
     match args.action {
         ClusterAction::Rebuild => {
             let report = rebuild_dom_clusters(&pool, &args.program, now).await?;
-            println!("{}", serde_json::to_string(&report)?);
+            emit_committed(serde_json::to_string(&report)?)?;
         }
         ClusterAction::Split {
             cluster,
@@ -53,10 +55,9 @@ pub async fn run(args: ClusterArgs) -> Result<()> {
         } => {
             split_dom_membership(&pool, &args.program, &cluster, &observation, &reviewer, now)
                 .await?;
-            println!(
-                "{}",
-                serde_json::json!({"split": true, "cluster": cluster, "observation": observation})
-            );
+            emit_committed(
+                serde_json::json!({"split": true, "cluster": cluster, "observation": observation}),
+            )?;
         }
     }
     Ok(())

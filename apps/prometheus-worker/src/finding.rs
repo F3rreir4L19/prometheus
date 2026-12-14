@@ -13,7 +13,7 @@ use storage::{
     plan_transition, unix_time_seconds, CandidateInput, EvidenceInput, Reproducibility,
 };
 
-use crate::database::after_commit;
+use crate::database::{emit, emit_committed};
 
 #[derive(Args)]
 pub struct FindingArgs {
@@ -133,10 +133,7 @@ async fn existing(db: &Path) -> Result<SqlitePool> {
 
 /// Output comes after the write committed, so a failure here must not count as a failed write.
 fn print(value: &impl Serialize) -> Result<()> {
-    after_commit((|| {
-        println!("{}", serde_json::to_string(value)?);
-        Ok(())
-    })())
+    emit_committed(serde_json::to_string(value)?)
 }
 
 impl FindingArgs {
@@ -201,7 +198,9 @@ pub async fn run(args: FindingArgs) -> Result<()> {
         }
         FindingCommand::Show { db, candidate } => {
             let pool = existing(&db).await?;
-            print(&correlate_candidate(&pool, &candidate).await?)
+            emit(serde_json::to_string(
+                &correlate_candidate(&pool, &candidate).await?,
+            )?)
         }
         FindingCommand::Plan { db, candidate, to } => {
             let pool = existing(&db).await?;
