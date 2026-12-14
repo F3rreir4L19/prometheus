@@ -12,7 +12,7 @@
 | Replay, callback adulterado ou expirado no Telegram | Assinatura interna, chat/revisor permitidos, TTL, nonce, hash, snapshot e CAS | DTO e constraints em M0; teste de concorrência e identidade fica em M5 |
 | APK ou conta de controle comprometida | Grants por postura, porta única, autenticação independente, revogação de chave/dispositivo | Ensaio com conexões permitidas e proibidas antes de ativar o controle |
 | Pressão de RAM, stdout infinito ou hang no FX-6300 | Fila limitada, limites de bytes/tempo, `MemoryMax=3G` e concorrência pesada de um | Contratos e unidade offline; testes de processo usam fixtures locais inofensivas |
-| Perda do SSD, adulteração de banco ou WAL excessivo | Permissões locais, trilha append-only, verificação e exercícios de backup | Migrations cobrem mutações e WAL real; runbook cobre restauração |
+| Perda do SSD, adulteração de banco ou WAL excessivo | Permissões locais, trilha append-only, verificação e exercícios de backup | Migrations cobrem mutações e WAL real; `db drill` restaura, confere manifesto e histórico append-only, e mede RPO/RTO (ADR 0010) |
 | Supressão de novidade por false merge | Associação reversível e versão de algoritmo | Caso rotulado com reversão prevista em M3 |
 
 O risco residual inclui comprometimento de administrador, política manual mal revisada, dados mal classificados e perda simultânea do host e do backup. Preserve registros redigidos para investigação e confirme mudanças de autoridade com revisão humana.

@@ -11,3 +11,5 @@ Abra um ADR de migração quando existir pelo menos uma condição sustentada:
 - Backup/restauração medidos excedem RPO de 24 horas ou RTO de 30 minutos em dois exercícios consecutivos.
 
 Crie migrations próprias para PostgreSQL. Mapeie inteiros de tempo, JSON, BLOB/bytea e triggers explicitamente, mantendo as interfaces de repositório. Ensaie exportação/importação com contagem, chaves, digests e trilha. Corte com writers pausados e mantenha cópia SQLite verificada para rollback.
+
+As condições são medidas por `db drill` e `db contention`; a avaliação de 2026-12 está no [ADR 0011](0011-postgresql-evaluation.md).

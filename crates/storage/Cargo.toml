@@ -11,6 +11,7 @@ workspace = true
 blake3.workspace = true
 intel = { path = "../intel" }
 domain.workspace = true
+futures-util = { version = "=0.3.34", default-features = false, features = ["std"] }
 scope-engine.workspace = true
 serde.workspace = true
 serde_json.workspace = true

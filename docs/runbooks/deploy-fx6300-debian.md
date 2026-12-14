@@ -64,20 +64,64 @@ O Shadow Mode usa somente o binário do workspace e as fixtures. Instale futuras
 
 ## Backup e recuperação de SQLite WAL
 
-Quando houver banco persistente, use `/var/lib/prometheus-worker/prometheus.sqlite` em filesystem local. O Shadow Mode M0 registra em stdout. Para o banco da aplicação, agende backup diário por timer administrativo usando o comando online `.backup`. O exemplo é executado em shell root com o banco existente.
+O banco persistente fica em `/var/lib/prometheus-worker/prometheus.sqlite`, em filesystem local. O worker faz o backup online com `VACUUM INTO`, sem pausar os writers, e grava ao lado de cada cópia um manifesto com o digest do arquivo, as migrations aplicadas, o digest do schema e um digest por tabela ([ADR 0010](../adr/0010-backup-restore-drills.md)). Arquivo e manifesto ficam com permissão `0600`.
 
 ```sh
-set -eu
-umask 077
-install -d -o root -g root -m 0700 /var/backups/prometheus-worker
-backup=$(mktemp /var/backups/prometheus-worker/snapshot-XXXXXXXX.sqlite)
-trap 'rm -f -- "$backup"' EXIT
-sqlite3 -batch -bail -readonly /var/lib/prometheus-worker/prometheus.sqlite \
-  ".timeout 5000" ".backup '$backup'"
-test "$(sqlite3 -batch -bail -readonly "$backup" 'PRAGMA integrity_check;')" = ok
-test -z "$(sqlite3 -batch -bail -readonly "$backup" 'PRAGMA foreign_key_check;')"
-trap - EXIT
-printf '%s\n' "$backup"
+sudo install -d -o prometheus -g prometheus -m 0700 /var/backups/prometheus-worker
 ```
 
-Proteja a cópia com criptografia e retenção conforme a política do operador. Faça um exercício restaurando em caminho separado, com conferência de integridade, migrações e amostra de auditoria. Na recuperação real, pause todos os acessos de escrita, preserve o conjunto original de banco e sidecars em quarentena, e restaure a cópia verificada antes de reabrir. Monitore idade do backup, tamanho do WAL e disponibilidade de disco. [SQLite Online Backup API](https://sqlite.org/backup.html)
+`/etc/systemd/system/prometheus-db-backup.service`:
+
+```ini
+[Unit]
+Description=Prometheus worker database backup
+
+[Service]
+Type=oneshot
+User=prometheus
+Group=prometheus
+UMask=0077
+NoNewPrivileges=yes
+PrivateNetwork=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/prometheus-worker /var/backups/prometheus-worker
+ExecStart=/usr/local/bin/prometheus-worker db backup --db /var/lib/prometheus-worker/prometheus.sqlite --out /var/backups/prometheus-worker
+ExecStartPost=/usr/local/bin/prometheus-worker db drill --db /var/lib/prometheus-worker/prometheus.sqlite --backups /var/backups/prometheus-worker
+ExecStartPost=/usr/local/bin/prometheus-worker db contention --db /var/lib/prometheus-worker/prometheus.sqlite
+```
+
+`/etc/systemd/system/prometheus-db-backup.timer`:
+
+```ini
+[Unit]
+Description=Daily Prometheus worker database backup
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+```
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now prometheus-db-backup.timer
+sudo systemctl start prometheus-db-backup.service
+sudo journalctl -u prometheus-db-backup.service -n 20 --no-pager
+```
+
+Cada execução termina com o exercício: o worker restaura a cópia mais nova num diretório temporário dentro de `/var/backups/prometheus-worker`, confere digest e conteúdo, verifica se cada linha das tabelas append-only da cópia ainda existe no banco vivo e abre a cópia como o worker abriria. O relatório JSON traz `rpo_seconds`, `rto_ms` e `ok`. O serviço falha se a cópia mais nova tiver mais de 24 horas ou se o exercício passar de 30 minutos. Em seguida, `db contention` resume os contadores de escrita dos últimos sete dias e falha se `SQLITE_BUSY` passar de 1% com amostra suficiente ([ADR 0011](../adr/0011-postgresql-evaluation.md)). Trate falha desse serviço como alerta: duas falhas seguidas do exercício, ou uma de `db contention`, abrem o ADR de migração para PostgreSQL.
+
+Proteja as cópias com criptografia e retenção conforme a política do operador, sempre movendo o arquivo junto com o seu `.manifest.json`. Uma cópia guardada em outro host continua verificável com `prometheus-worker db verify --backup <arquivo>`.
+
+### Recuperação real
+
+1. Pare todas as unidades que gravam no banco e o timer de backup, por exemplo `sudo systemctl stop prometheus-shadow.service prometheus-db-backup.timer`.
+2. Mova o banco atual e os sidecars (`-wal`, `-shm`) para quarentena, sem apagar.
+3. Confira a cópia: `prometheus-worker db verify --backup /var/backups/prometheus-worker/prometheus-<t>.sqlite`.
+4. Restaure: `sudo -u prometheus prometheus-worker db restore --backup <arquivo> --to /var/lib/prometheus-worker/prometheus.sqlite`. O comando recusa destino existente e sidecars órfãos, porque um WAL antigo seria reaplicado na cópia.
+5. Reabra o worker e o timer. Tudo o que foi gravado depois de `created_at` da cópia precisa ser recoletado.
+
+Monitore idade do backup, tamanho do WAL e disponibilidade de disco.

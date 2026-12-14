@@ -14,6 +14,7 @@ use serde::Serialize;
 mod approval;
 mod clusters;
 mod control;
+mod database;
 mod eval;
 mod passive;
 mod platforms;
@@ -60,6 +61,8 @@ enum Command {
     ClusterEval(eval::EvalArgs),
     /// Send periodic signed heartbeats to the control plane.
     Heartbeat(control::HeartbeatArgs),
+    /// Back up, verify and restore the local database, and run timed restore drills.
+    Db(database::DbArgs),
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -146,15 +149,23 @@ async fn main() -> Result<()> {
             targets,
             action,
         } => shadow(&scope, &targets, action.into()),
-        Command::PublishScope { scope, db } => passive::publish_scope(&scope, &db).await,
+        Command::PublishScope { scope, db } => {
+            let result = passive::publish_scope(&scope, &db).await;
+            database::track(Some(&db), "publish-scope", result).await
+        }
+        Command::PassiveSync(args) => {
+            let db = args.written_database().map(Path::to_path_buf);
+            let result = passive::sync(args).await;
+            database::track(db.as_deref(), "passive-sync", result).await
+        }
         Command::ImportPlatformScope(args) => platforms::import(args).await,
-        Command::PassiveSync(args) => passive::sync(args).await,
         Command::Approval(args) => approval::run(args).await,
         Command::ServeReview(args) => approval::serve(args).await,
         Command::WebInventory(args) => web::inventory(args).await,
         Command::WebClusters(args) => clusters::run(args).await,
         Command::ClusterEval(args) => eval::run(args),
         Command::Heartbeat(args) => control::heartbeat(args).await,
+        Command::Db(args) => database::run(args).await,
     }
 }
 
