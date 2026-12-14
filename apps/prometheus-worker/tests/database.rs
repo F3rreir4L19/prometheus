@@ -138,3 +138,51 @@ fn backup_verify_restore_and_drill() -> Result<()> {
     assert!(String::from_utf8_lossy(&tampered.stderr).contains("FileDigest"));
     Ok(())
 }
+
+#[test]
+fn write_commands_are_counted_and_reported() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let db = populated(temp.path())?;
+    // A run key reused with different contents fails without competing for the lock long.
+    let other = temp.path().join("other.txt");
+    fs::write(&other, b"other.example.com\n")?;
+    let collision = worker()
+        .args(["passive-sync", "--scope"])
+        .arg(fixture("lab-passive-scope.yaml"))
+        .arg("--db")
+        .arg(&db)
+        .arg("--inventory")
+        .arg(&other)
+        .args(["--run-key", "first", "--observed-at", "10", "--complete"])
+        .output()?;
+    assert!(!collision.status.success());
+    // A dry run writes nothing and is not counted.
+    report(
+        worker()
+            .args(["passive-sync", "--scope"])
+            .arg(fixture("lab-passive-scope.yaml"))
+            .arg("--dry-run")
+            .arg("--fixture")
+            .arg(fixture("passive-domains.txt"))
+            .output()?,
+    )?;
+
+    let contention = report(
+        worker()
+            .args(["db", "contention", "--db"])
+            .arg(&db)
+            .output()?,
+    )?;
+    assert_eq!(contention["writes"], 2, "{contention}");
+    assert_eq!(contention["busy"], 0);
+    assert_eq!(contention["failed"], 1);
+    assert_eq!(contention["sufficient"], false);
+    assert_eq!(contention["exceeds_threshold"], false);
+    let operations = contention["operations"].as_array().context("operations")?;
+    let names: Vec<&str> = operations
+        .iter()
+        .filter_map(|operation| operation["operation"].as_str())
+        .collect();
+    assert_eq!(names, ["passive-sync", "publish-scope"]);
+    Ok(())
+}

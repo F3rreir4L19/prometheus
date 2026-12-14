@@ -219,6 +219,13 @@ async fn sync_fixture(args: &SyncArgs) -> Result<()> {
     Ok(())
 }
 
+impl SyncArgs {
+    /// The database this invocation writes to, if any.
+    pub fn written_database(&self) -> Option<&Path> {
+        (!self.dry_run).then_some(self.db.as_deref()).flatten()
+    }
+}
+
 fn database_path(args: &SyncArgs) -> Result<&Path> {
     let db = args
         .db

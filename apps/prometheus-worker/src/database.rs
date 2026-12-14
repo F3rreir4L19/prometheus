@@ -10,8 +10,9 @@ use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
 use serde::Serialize;
 use storage::{
-    check_history, create_backup, manifest_path, open_local, read_manifest, restore_backup,
-    unix_time_seconds, verify_backup, BackupManifest, HistoryReport,
+    check_history, contention_report, create_backup, is_busy_error, manifest_path, open_local,
+    read_manifest, record_write_outcome, restore_backup, unix_time_seconds, verify_backup,
+    BackupManifest, HistoryReport, WriteOutcome,
 };
 
 #[derive(Args)]
@@ -51,6 +52,13 @@ enum DbCommand {
         rpo_seconds: u64,
         #[arg(long, default_value_t = 30 * 60)]
         rto_seconds: u64,
+    },
+    /// Report write outcomes and fail when SQLITE_BUSY passes the ADR 0002 threshold.
+    Contention {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long, default_value_t = 7)]
+        days: u32,
     },
 }
 
@@ -116,7 +124,50 @@ pub async fn run(args: DbArgs) -> Result<()> {
             rpo_seconds,
             rto_seconds,
         } => drill(&db, &backups, rpo_seconds, rto_seconds).await,
+        DbCommand::Contention { db, days } => {
+            if !db.is_file() {
+                bail!("database does not exist");
+            }
+            let pool = open_local(&db)
+                .await
+                .context("could not open the database")?;
+            let report = contention_report(&pool, unix_time_seconds()?, days).await?;
+            pool.close().await;
+            print(&report)?;
+            if report.exceeds_threshold {
+                bail!("SQLITE_BUSY above 1% of writes: ADR 0002 asks for a migration ADR");
+            }
+            Ok(())
+        }
     }
+}
+
+/// Count the outcome of a write command. Counting never changes the command's own result.
+pub async fn track<T>(db: Option<&Path>, operation: &str, result: Result<T>) -> Result<T> {
+    let Some(db) = db.filter(|db| db.is_file()) else {
+        return result;
+    };
+    let outcome = match &result {
+        Ok(_) => WriteOutcome::Committed,
+        Err(error) if error.chain().any(is_busy_error) => WriteOutcome::Busy,
+        Err(_) => WriteOutcome::Failed,
+    };
+    let mut recorded = false;
+    for _ in 0..3 {
+        if let Ok(pool) = open_local(db).await {
+            recorded = record_write_outcome(&pool, operation, outcome, unix_time_seconds)
+                .await
+                .is_ok();
+            pool.close().await;
+        }
+        if recorded {
+            break;
+        }
+    }
+    if !recorded {
+        eprintln!("write outcome not recorded: {operation}");
+    }
+    result
 }
 
 async fn backup(db: &Path, out: &Path) -> Result<PathBuf> {
