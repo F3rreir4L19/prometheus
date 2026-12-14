@@ -187,3 +187,20 @@ snapshot:
     );
     Ok(())
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_new_database_is_readable_by_its_owner_only() -> anyhow::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("prometheus.sqlite");
+    let pool = open_local(&path).await?;
+    seed(&pool).await?;
+    for suffix in ["", "-wal", "-shm"] {
+        let file = dir.path().join(format!("prometheus.sqlite{suffix}"));
+        let mode = std::fs::metadata(&file)?.permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "{suffix} is {mode:o}");
+    }
+    pool.close().await;
+    Ok(())
+}

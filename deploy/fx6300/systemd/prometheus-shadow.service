@@ -1,0 +1,41 @@
+# M0 Shadow Mode audit: evaluates the fixture targets against the reviewed scope. No network,
+# no database: it only reads its inputs and prints the verdicts.
+[Unit]
+Description=Prometheus shadow scope audit
+
+[Service]
+Type=oneshot
+User=prometheus
+Group=prometheus
+UMask=0077
+ExecStart=/usr/local/bin/prometheus-worker shadow-mode --scope /etc/prometheus-worker/lab-scope.yaml --targets /etc/prometheus-worker/shadow-targets.txt --action http
+TimeoutStartSec=30s
+MemoryMax=3G
+TasksMax=32
+NoNewPrivileges=yes
+PrivateNetwork=yes
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RemoveIPC=yes
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
