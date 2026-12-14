@@ -211,6 +211,23 @@ async fn announced_approval_is_confirmed_once_over_http() -> Result<()> {
         .send()
         .await?;
     assert_eq!(oversized.status().as_u16(), 413);
+
+    // Each confirmation that reached the ledger wrote an attempt and is counted (ADR 0011). The
+    // forged and oversized ones never touched the database.
+    let pool = sqlx::SqlitePool::connect(&format!("sqlite://{}", db.display())).await?;
+    let counts: Vec<(String, i64, i64)> = sqlx::query_as(
+        "SELECT operation, SUM(committed), SUM(failed) FROM write_outcomes
+         WHERE operation LIKE 'approval-%' GROUP BY operation ORDER BY operation",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(
+        counts,
+        [
+            ("approval-confirm".to_owned(), 3, 0),
+            ("approval-issue".to_owned(), 1, 0)
+        ]
+    );
     Ok(())
 }
 

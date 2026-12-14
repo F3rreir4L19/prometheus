@@ -13,6 +13,8 @@ use storage::{
     plan_transition, unix_time_seconds, CandidateInput, EvidenceInput, Reproducibility,
 };
 
+use crate::database::{emit, emit_committed};
+
 #[derive(Args)]
 pub struct FindingArgs {
     #[command(subcommand)]
@@ -129,9 +131,22 @@ async fn existing(db: &Path) -> Result<SqlitePool> {
     Ok(open_local(db).await?)
 }
 
+/// Output comes after the write committed, so a failure here must not count as a failed write.
 fn print(value: &impl Serialize) -> Result<()> {
-    println!("{}", serde_json::to_string(value)?);
-    Ok(())
+    emit_committed(serde_json::to_string(value)?)
+}
+
+impl FindingArgs {
+    /// The database this command writes to. `show` only reads.
+    pub fn written_database(&self) -> Option<&Path> {
+        match &self.command {
+            FindingCommand::Open { db, .. }
+            | FindingCommand::Cite { db, .. }
+            | FindingCommand::Plan { db, .. }
+            | FindingCommand::Advance { db, .. } => Some(db),
+            FindingCommand::Show { .. } => None,
+        }
+    }
 }
 
 pub async fn run(args: FindingArgs) -> Result<()> {
@@ -183,7 +198,9 @@ pub async fn run(args: FindingArgs) -> Result<()> {
         }
         FindingCommand::Show { db, candidate } => {
             let pool = existing(&db).await?;
-            print(&correlate_candidate(&pool, &candidate).await?)
+            emit(serde_json::to_string(
+                &correlate_candidate(&pool, &candidate).await?,
+            )?)
         }
         FindingCommand::Plan { db, candidate, to } => {
             let pool = existing(&db).await?;

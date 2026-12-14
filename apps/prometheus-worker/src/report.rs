@@ -15,6 +15,8 @@ use storage::{
     ReportDraft, ReportView,
 };
 
+use crate::database::{emit, emit_committed, emit_text};
+
 const MAX_DRAFT_BYTES: u64 = 512 * 1024;
 
 #[derive(Args)]
@@ -73,6 +75,16 @@ fn read_draft(path: &Path) -> Result<ReportDraft> {
     })
 }
 
+impl ReportArgs {
+    /// The database this command writes to. `show` only reads.
+    pub fn written_database(&self) -> Option<&Path> {
+        match &self.command {
+            ReportCommand::Draft { db, .. } => Some(db),
+            ReportCommand::Show { .. } => None,
+        }
+    }
+}
+
 pub async fn run(args: ReportArgs) -> Result<()> {
     match args.command {
         ReportCommand::Draft {
@@ -83,7 +95,8 @@ pub async fn run(args: ReportArgs) -> Result<()> {
             let draft = read_draft(&file)?;
             let pool = existing(&db).await?;
             let saved = save_report_draft(&pool, &candidate, &draft, unix_time_seconds).await?;
-            println!("{}", serde_json::to_string(&saved)?);
+            // The draft already committed: an output failure is not a failed write.
+            emit_committed(serde_json::to_string(&saved)?)?;
         }
         ReportCommand::Show {
             db,
@@ -93,8 +106,8 @@ pub async fn run(args: ReportArgs) -> Result<()> {
             let pool = existing(&db).await?;
             let view = load_report(&pool, &candidate).await?;
             match format {
-                Format::Json => println!("{}", serde_json::to_string(&view)?),
-                Format::Markdown => print!("{}", markdown(&view)),
+                Format::Json => emit(serde_json::to_string(&view)?)?,
+                Format::Markdown => emit_text(&markdown(&view))?,
             }
         }
     }

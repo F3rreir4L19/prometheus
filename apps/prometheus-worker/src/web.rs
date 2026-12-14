@@ -1,6 +1,6 @@
 //! `web-inventory`: import katana JSONL or HAR into the offline endpoint inventory (ADR 0007).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{ensure, Context, Result};
 use clap::{Args, ValueEnum};
@@ -8,7 +8,10 @@ use intel::web::{import_har, import_katana, WebImportCounts, MAX_WEB_INPUT_BYTES
 use serde::Serialize;
 use storage::{open_local, record_web_run, unix_time_seconds, WebRunAudit, WebRunInput};
 
-use crate::passive::{read_bounded, read_scope};
+use crate::{
+    database::{emit, emit_committed},
+    passive::{read_bounded, read_scope},
+};
 
 #[derive(Clone, Copy, ValueEnum)]
 pub enum WebSource {
@@ -53,6 +56,13 @@ struct WebReport<'a> {
     counts: &'a WebImportCounts,
     deltas: DeltaCounts,
     replayed: bool,
+}
+
+impl WebArgs {
+    /// The database this run writes to, if any. A dry run writes nothing.
+    pub fn written_database(&self) -> Option<&Path> {
+        (!self.dry_run).then_some(self.db.as_deref()).flatten()
+    }
 }
 
 pub async fn inventory(args: WebArgs) -> Result<()> {
@@ -102,17 +112,18 @@ pub async fn inventory(args: WebArgs) -> Result<()> {
     }
 
     let digest = engine.source_hash().to_hex();
-    println!(
-        "{}",
-        serde_json::to_string(&WebReport {
-            scope_snapshot_id: &snapshot.0,
-            scope_blake3: digest.as_str(),
-            collector: import.collector.as_str(),
-            dry_run: args.dry_run,
-            counts: &import.counts,
-            deltas,
-            replayed,
-        })?
-    );
-    Ok(())
+    let line = serde_json::to_string(&WebReport {
+        scope_snapshot_id: &snapshot.0,
+        scope_blake3: digest.as_str(),
+        collector: import.collector.as_str(),
+        dry_run: args.dry_run,
+        counts: &import.counts,
+        deltas,
+        replayed,
+    })?;
+    if args.dry_run {
+        emit(line)
+    } else {
+        emit_committed(line)
+    }
 }

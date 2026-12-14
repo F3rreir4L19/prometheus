@@ -19,7 +19,10 @@ use storage::{
     PassiveRunInput,
 };
 
-use crate::control::ControlSender;
+use crate::{
+    control::ControlSender,
+    database::{emit, emit_committed},
+};
 
 #[cfg(target_os = "linux")]
 mod live;
@@ -86,15 +89,11 @@ pub async fn publish_scope(scope: &Path, db: &Path) -> Result<()> {
     let engine = read_scope(scope)?;
     let pool = open_local(db).await?;
     let publication = publish_reviewed_scope(&pool, &engine, unix_time_seconds).await?;
-    println!(
-        "{}",
-        serde_json::json!({
-            "scope_snapshot_id": engine.snapshot_id().0,
-            "scope_blake3": engine.source_hash().to_hex().as_str(),
-            "published": publication.is_some(),
-        })
-    );
-    Ok(())
+    emit_committed(serde_json::json!({
+        "scope_snapshot_id": engine.snapshot_id().0,
+        "scope_blake3": engine.source_hash().to_hex().as_str(),
+        "published": publication.is_some(),
+    }))
 }
 
 pub async fn sync(args: SyncArgs) -> Result<()> {
@@ -194,20 +193,17 @@ async fn sync_fixture(args: &SyncArgs) -> Result<()> {
     let committed = pool.is_some();
     let reported = async {
         let digest = engine.source_hash().to_hex();
-        println!(
-            "{}",
-            serde_json::to_string(&SyncReport {
-                scope_snapshot_id: &snapshot.0,
-                scope_blake3: digest.as_str(),
-                source: (args.source == SyncSource::All).then_some("fixture"),
-                dry_run: args.dry_run,
-                inventory: selection.counts,
-                discovery,
-                completeness,
-                deltas,
-                replayed,
-            })?
-        );
+        emit(serde_json::to_string(&SyncReport {
+            scope_snapshot_id: &snapshot.0,
+            scope_blake3: digest.as_str(),
+            source: (args.source == SyncSource::All).then_some("fixture"),
+            dry_run: args.dry_run,
+            inventory: selection.counts,
+            discovery,
+            completeness,
+            deltas,
+            replayed,
+        })?)?;
         if let Some(sender) = sender {
             sender
                 .summary(

@@ -1,7 +1,9 @@
 //! `db backup | verify | restore | drill`: online backups and timed restore drills.
 
 use std::{
+    fmt::Display,
     fs,
+    io::{self, Write},
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -9,6 +11,7 @@ use std::{
 use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
 use serde::Serialize;
+use sqlx::SqlitePool;
 use storage::{
     check_history, contention_report, create_backup, is_busy_error, manifest_path, open_local,
     read_manifest, record_write_outcome, restore_backup, unix_time_seconds, verify_backup,
@@ -191,6 +194,21 @@ pub async fn track<T>(db: Option<&Path>, operation: &str, result: Result<T>) -> 
     result
 }
 
+/// Count a write made through a pool that is already open, such as the review server's. The
+/// result is only read, so a counter failure never changes what the caller returns.
+pub async fn track_on<T>(pool: &SqlitePool, operation: &str, result: &Result<T>) {
+    let outcome = classify(result);
+    for _ in 0..3 {
+        if record_write_outcome(pool, operation, outcome, unix_time_seconds)
+            .await
+            .is_ok()
+        {
+            return;
+        }
+    }
+    eprintln!("write outcome not recorded: {operation}");
+}
+
 async fn backup(db: &Path, out: &Path) -> Result<PathBuf> {
     if !db.is_file() {
         bail!("database does not exist");
@@ -283,6 +301,24 @@ async fn drill(db: &Path, backups: &Path, rpo_limit: u64, rto_limit: u64) -> Res
 }
 
 fn print(value: &impl Serialize) -> Result<()> {
-    println!("{}", serde_json::to_string(value)?);
+    emit(serde_json::to_string(value)?)
+}
+
+/// Write text to stdout. Unlike `print!`, a closed or full stdout is an error, not a panic, so
+/// the write counter still sees how the command ended.
+pub fn emit_text(text: &str) -> Result<()> {
+    let mut stdout = io::stdout().lock();
+    stdout.write_all(text.as_bytes())?;
+    stdout.flush()?;
     Ok(())
+}
+
+/// Write one line to stdout; see [`emit_text`].
+pub fn emit(line: impl Display) -> Result<()> {
+    emit_text(&format!("{line}\n"))
+}
+
+/// Write one line after a committed write: a failure here never counts as a failed write.
+pub fn emit_committed(line: impl Display) -> Result<()> {
+    after_commit(emit(line))
 }

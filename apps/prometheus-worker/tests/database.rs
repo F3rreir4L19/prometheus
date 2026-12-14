@@ -208,3 +208,136 @@ fn write_commands_are_counted_and_reported() -> Result<()> {
     assert_eq!(names, ["passive-sync", "publish-scope"]);
     Ok(())
 }
+
+#[test]
+fn review_writes_are_counted_and_reads_are_not() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let db = populated(temp.path())?;
+    let run = |args: &[&str]| -> Result<Output> {
+        let mut command = worker();
+        command.args(args).arg("--db").arg(&db);
+        Ok(command.output()?)
+    };
+    let opened = report(run(&[
+        "finding",
+        "open",
+        "--program",
+        "lab-inventory",
+        "--asset",
+        "api.example.com",
+        "--finding-type",
+        "exposed-debug",
+        "--triage-version",
+        "rules-1",
+    ])?)?;
+    let candidate = opened["candidate_id"].as_str().context("candidate")?;
+    // A refused write is counted as failed.
+    let refused = run(&[
+        "finding",
+        "open",
+        "--program",
+        "lab-inventory",
+        "--asset",
+        "unknown.example.com",
+        "--finding-type",
+        "exposed-debug",
+        "--triage-version",
+        "rules-1",
+    ])?;
+    assert!(!refused.status.success());
+    report(run(&[
+        "calibration",
+        "disposition",
+        "--candidate",
+        candidate,
+        "--analyzer",
+        "rules-1",
+        "--disposition",
+        "dismiss",
+    ])?)?;
+    // `web-clusters` takes the database before its subcommand.
+    report(
+        worker()
+            .args(["web-clusters", "--db"])
+            .arg(&db)
+            .args(["--program", "lab-inventory", "rebuild"])
+            .output()?,
+    )?;
+    let unknown_review = worker()
+        .args(["approval", "--db"])
+        .arg(&db)
+        .args([
+            "issue",
+            "--program",
+            "lab-inventory",
+            "--review",
+            "missing-review",
+        ])
+        .arg("--operation-hash")
+        .arg("a".repeat(64))
+        .output()?;
+    let stderr = String::from_utf8_lossy(&unknown_review.stderr);
+    assert!(stderr.contains("review does not exist"), "{stderr}");
+    // A write whose output cannot be printed still committed, and is counted as committed.
+    let full = worker()
+        .args([
+            "finding",
+            "open",
+            "--program",
+            "lab-inventory",
+            "--asset",
+            "api.example.com",
+            "--finding-type",
+            "open-redirect",
+            "--triage-version",
+            "rules-1",
+            "--db",
+        ])
+        .arg(&db)
+        .stdout(fs::OpenOptions::new().write(true).open("/dev/full")?)
+        .output()?;
+    let stderr = String::from_utf8_lossy(&full.stderr);
+    assert!(
+        !full.status.success() && !stderr.contains("panicked"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("already committed"), "{stderr}");
+    // Reads are never counted, whatever their outcome.
+    report(run(&["finding", "show", "--candidate", candidate])?)?;
+    report(run(&["calibration", "report"])?)?;
+    report(run(&["dashboard", "--format", "json"])?)?;
+    assert!(!run(&["report", "show", "--candidate", candidate])?
+        .status
+        .success());
+
+    let contention = report(run(&["db", "contention"])?)?;
+    let counts: Vec<(String, u64, u64)> = contention["operations"]
+        .as_array()
+        .context("operations")?
+        .iter()
+        .map(|operation| {
+            (
+                operation["operation"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                operation["committed"].as_u64().unwrap_or_default(),
+                operation["failed"].as_u64().unwrap_or_default(),
+            )
+        })
+        .collect();
+    let expected = [
+        ("approval-issue", 0, 1),
+        ("calibration", 1, 0),
+        ("finding", 2, 1),
+        ("passive-sync", 1, 0),
+        ("publish-scope", 1, 0),
+        ("web-clusters", 1, 0),
+    ];
+    assert_eq!(
+        counts,
+        expected.map(|(name, committed, failed)| (name.to_owned(), committed, failed)),
+        "{contention}"
+    );
+    Ok(())
+}

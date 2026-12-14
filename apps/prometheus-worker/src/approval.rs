@@ -23,7 +23,11 @@ use storage::{
     ReviewerAllowlist,
 };
 
-use crate::{control::ControlSender, passive::read_bounded};
+use crate::{
+    control::ControlSender,
+    database::{self, emit},
+    passive::read_bounded,
+};
 
 /// A confirmation older or newer than this is refused before touching the database.
 const MAX_CONFIRMATION_SKEW_SECONDS: u64 = 120;
@@ -158,7 +162,10 @@ async fn apply(api: &ReviewApi, raw: &[u8]) -> Result<(StatusCode, Value)> {
         &api.reviewers,
         unix_time_seconds,
     )
-    .await?;
+    .await
+    .map_err(anyhow::Error::from);
+    database::track_on(&api.pool, "approval-confirm", &result).await;
+    let result = result?;
     Ok(match result {
         Ok(consumed) => (
             StatusCode::OK,
@@ -193,7 +200,10 @@ pub async fn run(args: ApprovalArgs) -> Result<()> {
                 },
                 unix_time_seconds,
             )
-            .await?;
+            .await
+            .map_err(anyhow::Error::from);
+            database::track_on(&pool, "approval-issue", &ticket).await;
+            let ticket = ticket?;
             if let Some(sender) = sender {
                 sender
                     .review_requested(ApprovalPayload {
@@ -206,7 +216,7 @@ pub async fn run(args: ApprovalArgs) -> Result<()> {
                     })
                     .await?;
             }
-            println!("{}", serde_json::to_string(&ticket)?);
+            emit(serde_json::to_string(&ticket)?)?;
         }
         ApprovalAction::Confirm {
             envelope,
@@ -220,7 +230,7 @@ pub async fn run(args: ApprovalArgs) -> Result<()> {
                 key,
             };
             let (status, body) = apply(&api, &read_bounded(&envelope, MAX_ENVELOPE_BYTES)?).await?;
-            println!("{body}");
+            emit(body)?;
             if status != StatusCode::OK {
                 bail!("confirmation refused");
             }
@@ -261,10 +271,7 @@ pub async fn serve(args: ServeReviewArgs) -> Result<()> {
     let listener = tokio::net::TcpListener::bind(args.listen)
         .await
         .context("could not bind the review listener")?;
-    println!(
-        "{}",
-        json!({"listening": listener.local_addr()?.to_string()})
-    );
+    emit(json!({"listening": listener.local_addr()?.to_string()}))?;
     axum::serve(listener, router)
         .await
         .context("review listener failed")
