@@ -2764,6 +2764,7 @@ dependencies = [
  "anyhow",
  "blake3",
  "domain",
+ "futures-util",
  "intel",
  "scope-engine",
  "serde",
