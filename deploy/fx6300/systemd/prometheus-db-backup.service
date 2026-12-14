@@ -1,0 +1,44 @@
+# Daily online backup, restore drill and contention check (ADR 0010, ADR 0011).
+[Unit]
+Description=Prometheus worker database backup and restore drill
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=prometheus
+Group=prometheus
+UMask=0077
+ExecStart=/usr/local/bin/prometheus-worker db backup --db /var/lib/prometheus-worker/prometheus.sqlite --out /var/backups/prometheus-worker
+ExecStartPost=/usr/local/bin/prometheus-worker db drill --db /var/lib/prometheus-worker/prometheus.sqlite --backups /var/backups/prometheus-worker
+ExecStartPost=/usr/local/bin/prometheus-worker db contention --db /var/lib/prometheus-worker/prometheus.sqlite
+TimeoutStartSec=45min
+MemoryMax=3G
+TasksMax=32
+NoNewPrivileges=yes
+PrivateNetwork=yes
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RemoveIPC=yes
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+ReadWritePaths=/var/lib/prometheus-worker /var/backups/prometheus-worker

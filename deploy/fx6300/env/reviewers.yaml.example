@@ -1,0 +1,4 @@
+# Copy to /etc/prometheus-worker/reviewers.yaml (root:prometheus 0640). Same IDs and chats as the
+# control plane's PROMETHEUS_REVIEWERS.
+reviewers:
+  - { id: analyst-1, chat_id: -1001 }
