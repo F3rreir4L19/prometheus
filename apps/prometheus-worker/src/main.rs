@@ -99,8 +99,15 @@ async fn main() -> Result<()> {
             targets,
             action,
         } => shadow(&scope, &targets, action.into()),
-        Command::PublishScope { scope, db } => passive::publish_scope(&scope, &db).await,
-        Command::PassiveSync(args) => passive::sync(args).await,
+        Command::PublishScope { scope, db } => {
+            let result = passive::publish_scope(&scope, &db).await;
+            database::track(Some(&db), "publish-scope", result).await
+        }
+        Command::PassiveSync(args) => {
+            let db = args.written_database().map(Path::to_path_buf);
+            let result = passive::sync(args).await;
+            database::track(db.as_deref(), "passive-sync", result).await
+        }
         Command::Heartbeat(args) => control::heartbeat(args).await,
         Command::Db(args) => database::run(args).await,
     }

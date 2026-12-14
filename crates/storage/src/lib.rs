@@ -1,6 +1,7 @@
 //! SQLite metadata and append-only audit. Database files must be on a local filesystem.
 
 mod backup;
+mod contention;
 mod passive;
 mod passive_admission;
 mod publication;
@@ -9,6 +10,10 @@ pub use backup::{
     check_history, create_backup, manifest_path, read_manifest, restore_backup, verify_backup,
     BackupFault, BackupManifest, HistoryReport, MigrationEntry, RestoreReport, TableDigest,
     BACKUP_FORMAT,
+};
+pub use contention::{
+    contention_report, is_busy_error, record_write_outcome, ContentionReport, OperationCounts,
+    WriteOutcome, MIN_SAMPLE_WRITES,
 };
 pub use passive::{
     last_collector_observed_at, record_collector_run, record_passive_run, replay_collector_run,

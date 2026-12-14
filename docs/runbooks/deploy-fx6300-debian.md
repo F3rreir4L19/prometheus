@@ -87,6 +87,7 @@ ProtectSystem=strict
 ReadWritePaths=/var/lib/prometheus-worker /var/backups/prometheus-worker
 ExecStart=/usr/local/bin/prometheus-worker db backup --db /var/lib/prometheus-worker/prometheus.sqlite --out /var/backups/prometheus-worker
 ExecStartPost=/usr/local/bin/prometheus-worker db drill --db /var/lib/prometheus-worker/prometheus.sqlite --backups /var/backups/prometheus-worker
+ExecStartPost=/usr/local/bin/prometheus-worker db contention --db /var/lib/prometheus-worker/prometheus.sqlite
 ```
 
 `/etc/systemd/system/prometheus-db-backup.timer`:
@@ -111,7 +112,7 @@ sudo systemctl start prometheus-db-backup.service
 sudo journalctl -u prometheus-db-backup.service -n 20 --no-pager
 ```
 
-Cada execução termina com o exercício: o worker restaura a cópia mais nova num diretório temporário dentro de `/var/backups/prometheus-worker`, confere digest e conteúdo, verifica se cada linha das tabelas append-only da cópia ainda existe no banco vivo e abre a cópia como o worker abriria. O relatório JSON traz `rpo_seconds`, `rto_ms` e `ok`. O serviço falha se a cópia mais nova tiver mais de 24 horas ou se o exercício passar de 30 minutos. Trate falha desse serviço como alerta.
+Cada execução termina com o exercício: o worker restaura a cópia mais nova num diretório temporário dentro de `/var/backups/prometheus-worker`, confere digest e conteúdo, verifica se cada linha das tabelas append-only da cópia ainda existe no banco vivo e abre a cópia como o worker abriria. O relatório JSON traz `rpo_seconds`, `rto_ms` e `ok`. O serviço falha se a cópia mais nova tiver mais de 24 horas ou se o exercício passar de 30 minutos. Em seguida, `db contention` resume os contadores de escrita dos últimos sete dias e falha se `SQLITE_BUSY` passar de 1% com amostra suficiente ([ADR 0011](../adr/0011-postgresql-evaluation.md)). Trate falha desse serviço como alerta: duas falhas seguidas do exercício, ou uma de `db contention`, abrem o ADR de migração para PostgreSQL.
 
 Proteja as cópias com criptografia e retenção conforme a política do operador, sempre movendo o arquivo junto com o seu `.manifest.json`. Uma cópia guardada em outro host continua verificável com `prometheus-worker db verify --backup <arquivo>`.
 
