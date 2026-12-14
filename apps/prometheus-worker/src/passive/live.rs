@@ -476,7 +476,19 @@ impl LiveSync<'_> {
             .await
     }
 
+    /// Reports a run whose rows already committed; any failure from here on
+    /// leaves the write in place.
     async fn finish(
+        &self,
+        source: PassiveSource,
+        run: PassiveRunResult,
+        audit: LiveRunAudit,
+        present_count: usize,
+    ) -> Result<()> {
+        crate::database::after_commit(self.report(source, run, audit, present_count).await)
+    }
+
+    async fn report(
         &self,
         source: PassiveSource,
         run: PassiveRunResult,

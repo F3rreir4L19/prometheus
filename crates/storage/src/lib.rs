@@ -1,17 +1,40 @@
 //! SQLite metadata and append-only audit. Database files must be on a local filesystem.
 
+mod approvals;
+mod backup;
 mod calibration;
+mod clusters;
+mod contention;
 mod findings;
 mod metrics;
 mod passive;
 mod passive_admission;
 mod publication;
 mod reports;
+mod triage;
+mod web;
 
+pub use approvals::{
+    consume_approval, issue_approval, ApprovalTicket, Confirmation, ConfirmationError,
+    ConsumedApproval, IssueApproval, ReviewerAllowlist, MAX_APPROVAL_TTL_SECONDS,
+};
+pub use backup::{
+    check_history, create_backup, manifest_path, read_manifest, restore_backup, verify_backup,
+    BackupFault, BackupManifest, HistoryReport, MigrationEntry, RestoreReport, TableDigest,
+    BACKUP_FORMAT,
+};
 pub use calibration::{
     calibration_report, record_disposition, record_verdict, AnalyzerCalibration, CalibrationFault,
     CalibrationReport, Disposition, DispositionRow, Rate, RecordedDisposition, RecordedVerdict,
     Verdict, MIN_CALIBRATION_SAMPLE,
+};
+pub use clusters::{
+    rebuild_dom_clusters, split_dom_membership, ClusterReport, DOM_CLUSTER_RADIUS,
+    DOM_CLUSTER_VERSION,
+};
+pub use contention::{
+    contention_report, is_busy_error, record_write_outcome, ContentionReport, OperationCounts,
+    WriteOutcome, MIN_SAMPLE_WRITES,
 };
 pub use findings::{
     advance_candidate, attach_evidence, correlate_candidate, needs_approval, open_candidate,
@@ -37,6 +60,8 @@ pub use reports::{
     ReportFault, ReportView, SavedDraft, MAX_CLAIMS, MAX_CLAIM_CHARS, MAX_CLAIM_EVIDENCE,
     MAX_TITLE_CHARS,
 };
+pub use triage::{triage_candidate, HoldReason, TriageConfig, TriageOutcome};
+pub use web::{record_web_run, WebRunAudit, WebRunInput, MAX_WEB_ENDPOINTS};
 
 use std::{
     path::Path,
@@ -69,6 +94,8 @@ pub enum StorageError {
     InactiveScope,
     #[error("scope revision does not supersede the current head")]
     RevisionConflict,
+    #[error("program ID is already bound to another platform or external program")]
+    ProgramMismatch,
     #[error("scope revision ID already has different contents")]
     RevisionCollision,
     #[error("invalid passive inventory timestamp")]
@@ -87,10 +114,26 @@ pub enum StorageError {
     DeltaLimit,
     #[error("passive provider admission is rate limited")]
     PassiveRateLimited,
+    #[error("web inventory contains a malformed or unauthorized endpoint")]
+    UnauthorizedEndpoint,
+    #[error("reviewer identifier is invalid")]
+    InvalidReviewer,
+    #[error("observation has no live membership in that cluster")]
+    NoLiveMembership,
+    #[error("approval request is invalid or its review does not exist")]
+    InvalidApproval,
     #[error("invalid live collector provenance")]
     InvalidCollector,
     #[error("could not encode or decode storage metadata")]
     Metadata,
+    #[error("backup or restore target already exists")]
+    BackupTargetExists,
+    #[error("backup paths must be valid UTF-8 file names")]
+    BackupPath,
+    #[error("backup file I/O failed")]
+    Io(#[from] std::io::Error),
+    #[error("backup failed verification: {0:?}")]
+    InvalidBackup(BackupFault),
     #[error("finding operation refused: {0:?}")]
     Finding(FindingFault),
     #[error("report draft refused: {0:?}")]

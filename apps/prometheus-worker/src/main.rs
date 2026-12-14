@@ -1,5 +1,5 @@
 use std::{
-    fs::{self, File},
+    fs::File,
     io::{self, BufRead, BufReader, Write},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
@@ -8,15 +8,21 @@ use std::{
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 use domain::{Action, Decision};
-use scope_engine::{ScopeEngine, Verdict};
+use scope_engine::Verdict;
 use serde::Serialize;
 
+mod approval;
 mod calibration;
+mod clusters;
 mod control;
 mod dashboard;
+mod database;
+mod eval;
 mod finding;
 mod passive;
+mod platforms;
 mod report;
+mod web;
 
 #[derive(Parser)]
 #[command(about = "Prometheus scope audit and local asset inventory")]
@@ -43,10 +49,24 @@ enum Command {
         #[arg(long)]
         db: PathBuf,
     },
+    /// Normalize an official platform scope into a document for review. Never publishes.
+    ImportPlatformScope(platforms::ImportArgs),
     /// Synchronize a local or passive provider inventory and calculate deltas.
     PassiveSync(passive::SyncArgs),
+    /// Import katana JSONL or HAR into the offline endpoint inventory.
+    WebInventory(web::WebArgs),
+    /// Place fingerprinted pages into reversible DOM clusters, or split a false merge.
+    WebClusters(clusters::ClusterArgs),
+    /// Reproduce the DOM clustering calibration on the labeled synthetic corpus.
+    ClusterEval(eval::EvalArgs),
+    /// Issue review approvals and apply signed confirmations from the control plane.
+    Approval(approval::ApprovalArgs),
+    /// Serve the loopback review API that applies signed confirmations.
+    ServeReview(approval::ServeReviewArgs),
     /// Send periodic signed heartbeats to the control plane.
     Heartbeat(control::HeartbeatArgs),
+    /// Back up, verify and restore the local database, and run timed restore drills.
+    Db(database::DbArgs),
     /// Open candidate findings, cite evidence and step them through review.
     Finding(finding::FindingArgs),
     /// Save report drafts whose claims cite evidence, and render them for review.
@@ -99,6 +119,39 @@ struct Summary {
     unknown: usize,
 }
 
+/// Longest target line Shadow Mode evaluates; a longer one is malformed.
+const MAX_TARGET_LINE_BYTES: usize = 64 * 1024;
+
+/// Read one line into `line` without holding more than `MAX_TARGET_LINE_BYTES`.
+/// Returns `None` at end of input, `Some(false)` for an oversized line.
+fn next_line(reader: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<Option<bool>> {
+    line.clear();
+    let mut fits = true;
+    let mut read_any = false;
+    loop {
+        let available = reader.fill_buf()?;
+        if available.is_empty() {
+            return Ok(read_any.then_some(fits));
+        }
+        read_any = true;
+        let (chunk, done) = match available.iter().position(|byte| *byte == b'\n') {
+            Some(end) => (&available[..end], end + 1),
+            None => (available, available.len()),
+        };
+        if fits && line.len() + chunk.len() <= MAX_TARGET_LINE_BYTES {
+            line.extend_from_slice(chunk);
+        } else {
+            fits = false;
+            line.clear();
+        }
+        let newline = done > chunk.len();
+        reader.consume(done);
+        if newline {
+            return Ok(Some(fits));
+        }
+    }
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let Cli { command } = Cli::parse();
@@ -108,9 +161,23 @@ async fn main() -> Result<()> {
             targets,
             action,
         } => shadow(&scope, &targets, action.into()),
-        Command::PublishScope { scope, db } => passive::publish_scope(&scope, &db).await,
-        Command::PassiveSync(args) => passive::sync(args).await,
+        Command::ImportPlatformScope(args) => platforms::import(args).await,
+        Command::WebInventory(args) => web::inventory(args).await,
+        Command::WebClusters(args) => clusters::run(args).await,
+        Command::ClusterEval(args) => eval::run(args),
+        Command::Approval(args) => approval::run(args).await,
+        Command::ServeReview(args) => approval::serve(args).await,
+        Command::PublishScope { scope, db } => {
+            let result = passive::publish_scope(&scope, &db).await;
+            database::track(Some(&db), "publish-scope", result).await
+        }
+        Command::PassiveSync(args) => {
+            let db = args.written_database().map(Path::to_path_buf);
+            let result = passive::sync(args).await;
+            database::track(db.as_deref(), "passive-sync", result).await
+        }
         Command::Heartbeat(args) => control::heartbeat(args).await,
+        Command::Db(args) => database::run(args).await,
         Command::Finding(args) => finding::run(args).await,
         Command::Report(args) => report::run(args).await,
         Command::Dashboard(args) => dashboard::run(args).await,
@@ -119,17 +186,22 @@ async fn main() -> Result<()> {
 }
 
 fn shadow(scope: &Path, targets: &Path, action: Action) -> Result<()> {
-    let document = fs::read(scope).context("could not read the scope document")?;
-    let engine = ScopeEngine::from_yaml(&document)?;
+    let engine = passive::read_scope(scope)?;
     let hash = engine.source_hash().to_hex();
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-    let targets = BufReader::new(File::open(targets).context("could not open target input")?);
+    let mut targets = BufReader::new(File::open(targets).context("could not open target input")?);
     let mut out = io::BufWriter::new(io::stdout().lock());
     let mut summary = Summary::default();
 
-    for (index, raw) in targets.split(b'\n').enumerate() {
-        let raw = raw.context("could not read target input")?;
-        let parsed = std::str::from_utf8(&raw).ok().map(str::trim);
+    let mut raw = Vec::new();
+    for index in 0.. {
+        // An oversized line is reported as one malformed target and never buffered whole.
+        let parsed =
+            match next_line(&mut targets, &mut raw).context("could not read target input")? {
+                None => break,
+                Some(false) => None,
+                Some(true) => std::str::from_utf8(&raw).ok().map(str::trim),
+            };
         if parsed.is_some_and(|line| line.is_empty() || line.starts_with('#')) {
             continue;
         }
