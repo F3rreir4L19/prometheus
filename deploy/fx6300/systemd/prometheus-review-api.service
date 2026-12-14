@@ -1,0 +1,49 @@
+# Loopback review API that applies signed confirmations from the control plane (ADR 0009). It is
+# reachable from the tailnet only through `tailscale serve` on the port the Grant allows.
+[Unit]
+Description=Prometheus worker review API (loopback)
+After=network.target
+
+[Service]
+Type=simple
+User=prometheus
+Group=prometheus
+UMask=0077
+# PROMETHEUS_REVIEW_KEY_ID and PROMETHEUS_REVIEW_KEY. The file is root:prometheus 0640.
+EnvironmentFile=/etc/prometheus-worker/review.env
+ExecStart=/usr/local/bin/prometheus-worker serve-review --db /var/lib/prometheus-worker/prometheus.sqlite --reviewers /etc/prometheus-worker/reviewers.yaml --listen 127.0.0.1:8766
+Restart=on-failure
+RestartSec=5s
+MemoryMax=512M
+TasksMax=32
+NoNewPrivileges=yes
+IPAddressAllow=localhost
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RemoveIPC=yes
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+ReadWritePaths=/var/lib/prometheus-worker
+
+[Install]
+WantedBy=multi-user.target

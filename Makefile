@@ -1,4 +1,4 @@
-.PHONY: fmt lint test check-all shadow-demo build-fx6300 build-note10
+.PHONY: fmt lint test check-all shadow-demo build-fx6300 build-note10 verify-units
 
 fmt:
 	cargo fmt --all --check
@@ -20,3 +20,6 @@ build-fx6300:
 build-note10:
 	rustup target add aarch64-unknown-linux-musl
 	cargo build --release --target aarch64-unknown-linux-musl -p prometheus-control
+
+verify-units:
+	scripts/verify-units.sh
