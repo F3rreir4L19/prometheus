@@ -15,5 +15,6 @@
 | Perda do SSD, adulteração de banco ou WAL excessivo | Permissões locais, trilha append-only, verificação e exercícios de backup | Migrations cobrem mutações e WAL real; runbook cobre restauração |
 | Supressão de novidade por false merge | Associação reversível e versão de algoritmo | Caso rotulado com reversão prevista em M3 |
 | Achado promovido por modelo ou sem revisão humana | Evidência só cita observação e herda o coletor como fonte; duas fontes distintas; passos humanos exigem aprovação consumida para o hash exato; nenhum comando de submissão | Testes `findings` do storage e do worker (ADR 0012) |
+| Relatório com afirmação sem prova, segredo vazado ou submissão automática | Toda afirmação cita evidência do candidato; detector de segredos antes de persistir; rascunhos selados; aprovação de submissão presa ao rascunho; nenhum comando de submissão | Testes `reports` do storage e do worker (ADR 0013) |
 
 O risco residual inclui comprometimento de administrador, política manual mal revisada, dados mal classificados e perda simultânea do host e do backup. Preserve registros redigidos para investigação e confirme mudanças de autoridade com revisão humana.

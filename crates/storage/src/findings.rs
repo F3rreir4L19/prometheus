@@ -36,7 +36,7 @@ pub enum FindingFault {
     ApprovalMismatch,
     /// The approval's scope revision is not the valid, published head.
     StaleSnapshot,
-    /// Report drafts arrive in M7b: no candidate reaches `report_ready` before that.
+    /// Report steps need the newest draft of the candidate, sealed (ADR 0013).
     ReportGate,
 }
 
@@ -103,6 +103,9 @@ pub struct CandidateTransition {
     pub evidence_digest: String,
     pub operation_hash: String,
     pub needs_approval: bool,
+    /// The draft a report step was planned over.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub report_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -180,7 +183,7 @@ pub fn state_label(state: TriageState) -> &'static str {
     }
 }
 
-fn parse_state(label: &str) -> Result<TriageState, StorageError> {
+pub(crate) fn parse_state(label: &str) -> Result<TriageState, StorageError> {
     use TriageState::*;
     [
         Observed,
@@ -395,11 +398,41 @@ async fn evidence_set(
     ))
 }
 
-fn operation_hash(candidate_id: &str, from: TriageState, to: TriageState, digest: &str) -> String {
-    stable_id(
-        "candidate-transition",
-        &[candidate_id, state_label(from), state_label(to), digest],
+fn operation_hash(
+    candidate_id: &str,
+    from: TriageState,
+    to: TriageState,
+    digest: &str,
+    report: Option<&(String, String)>,
+) -> String {
+    let mut fields = vec![candidate_id, state_label(from), state_label(to), digest];
+    if let Some((report_id, blob_ref)) = report {
+        fields.extend([report_id.as_str(), blob_ref.as_str()]);
+    }
+    stable_id("candidate-transition", &fields)
+}
+
+fn report_step(to: TriageState) -> bool {
+    matches!(
+        to,
+        TriageState::ReportReady | TriageState::HumanApprovedForSubmission
     )
+}
+
+/// The newest draft of the candidate and its content reference, if it is sealed.
+pub(crate) async fn newest_sealed_draft(
+    connection: &mut SqliteConnection,
+    candidate_id: &str,
+) -> Result<Option<(String, String)>, StorageError> {
+    let newest: Option<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT d.id, d.redacted_blob_ref, s.report_id FROM report_drafts d
+         LEFT JOIN report_seals s ON s.report_id = d.id
+         WHERE d.candidate_id = ? ORDER BY d.revision DESC LIMIT 1",
+    )
+    .bind(candidate_id)
+    .fetch_optional(connection)
+    .await?;
+    Ok(newest.and_then(|(id, blob_ref, sealed)| sealed.map(|_| (id, blob_ref))))
 }
 
 struct Plan {
@@ -419,13 +452,22 @@ async fn plan(
         return refuse(FindingFault::NotAllowed);
     }
     let (digest, sources, evidence_ids) = evidence_set(connection, candidate_id).await?;
+    let report = if report_step(to) {
+        match newest_sealed_draft(connection, candidate_id).await? {
+            Some(report) => Some(report),
+            None => return refuse(FindingFault::ReportGate),
+        }
+    } else {
+        None
+    };
     let transition = CandidateTransition {
         candidate_id: candidate_id.to_owned(),
         from,
         to,
-        operation_hash: operation_hash(candidate_id, from, to, &digest),
+        operation_hash: operation_hash(candidate_id, from, to, &digest, report.as_ref()),
         evidence_digest: digest,
         needs_approval: needs_approval(to),
+        report_id: report.map(|(report_id, _)| report_id),
     };
     Ok(Plan {
         program,
@@ -471,6 +513,15 @@ async fn record_operation(
             .execute(&mut *connection)
             .await?;
         }
+        if let Some(report_id) = &transition.report_id {
+            sqlx::query(
+                "INSERT INTO candidate_operation_reports (operation_id, report_id) VALUES (?, ?)",
+            )
+            .bind(&transition.operation_hash)
+            .bind(report_id)
+            .execute(&mut *connection)
+            .await?;
+        }
     }
     Ok(())
 }
@@ -508,9 +559,6 @@ pub async fn advance_candidate(
         (true, None) => return refuse(FindingFault::ApprovalRequired),
         (false, Some(_)) => return refuse(FindingFault::ApprovalNotAccepted),
         _ => {}
-    }
-    if to == TriageState::ReportReady {
-        return refuse(FindingFault::ReportGate);
     }
     if to == TriageState::EvidenceComplete && sources < MIN_INDEPENDENT_SOURCES {
         return refuse(FindingFault::InsufficientSources);

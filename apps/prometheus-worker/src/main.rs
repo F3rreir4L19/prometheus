@@ -14,6 +14,7 @@ use serde::Serialize;
 mod control;
 mod finding;
 mod passive;
+mod report;
 
 #[derive(Parser)]
 #[command(about = "Prometheus scope audit and local asset inventory")]
@@ -46,6 +47,8 @@ enum Command {
     Heartbeat(control::HeartbeatArgs),
     /// Open candidate findings, cite evidence and step them through review.
     Finding(finding::FindingArgs),
+    /// Save report drafts whose claims cite evidence, and render them for review.
+    Report(report::ReportArgs),
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -103,6 +106,7 @@ async fn main() -> Result<()> {
         Command::PassiveSync(args) => passive::sync(args).await,
         Command::Heartbeat(args) => control::heartbeat(args).await,
         Command::Finding(args) => finding::run(args).await,
+        Command::Report(args) => report::run(args).await,
     }
 }
 

@@ -4,6 +4,7 @@ mod findings;
 mod passive;
 mod passive_admission;
 mod publication;
+mod reports;
 
 pub use findings::{
     advance_candidate, attach_evidence, correlate_candidate, needs_approval, open_candidate,
@@ -20,6 +21,11 @@ pub use passive_admission::{
     admit_passive_collection, defer_passive_provider, finish_passive_dispatch, PassiveRateTime,
 };
 pub use publication::publish_reviewed_scope;
+pub use reports::{
+    load_report, save_report_draft, CitedEvidence, ClaimSection, DraftClaim, ReportDraft,
+    ReportFault, ReportView, SavedDraft, MAX_CLAIMS, MAX_CLAIM_CHARS, MAX_CLAIM_EVIDENCE,
+    MAX_TITLE_CHARS,
+};
 
 use std::{
     path::Path,
@@ -76,6 +82,8 @@ pub enum StorageError {
     Metadata,
     #[error("finding operation refused: {0:?}")]
     Finding(FindingFault),
+    #[error("report draft refused: {0:?}")]
+    Report(ReportFault),
 }
 
 impl From<serde_json::Error> for StorageError {
