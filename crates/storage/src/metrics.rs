@@ -5,7 +5,11 @@
 use serde::Serialize;
 use sqlx::SqlitePool;
 
-use crate::{findings::parse_state, StorageError};
+use crate::{
+    calibration::{analyzer_calibration, AnalyzerCalibration},
+    findings::parse_state,
+    StorageError,
+};
 use domain::TriageState;
 
 pub const MAX_WINDOW_DAYS: u32 = 365;
@@ -81,6 +85,8 @@ pub struct DashboardMetrics {
     /// Model calls in the window, per currency. Calls without a currency are listed under "".
     pub model_spend: Vec<ModelSpend>,
     pub database: DatabaseMetrics,
+    /// Every analyzer compared with the human verdicts, all time (ADR 0015).
+    pub calibration: Vec<AnalyzerCalibration>,
 }
 
 const STATES: [TriageState; 7] = [
@@ -268,6 +274,7 @@ pub async fn dashboard_metrics(
     )
     .fetch_one(&mut *tx)
     .await?;
+    let calibration = analyzer_calibration(&mut tx, None).await?;
     tx.commit().await?;
 
     Ok(DashboardMetrics {
@@ -287,5 +294,6 @@ pub async fn dashboard_metrics(
             bytes: count(pages.saturating_mul(page_size))?,
             free_bytes: count(free.saturating_mul(page_size))?,
         },
+        calibration,
     })
 }

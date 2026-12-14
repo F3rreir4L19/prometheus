@@ -10,7 +10,10 @@ use std::{
 
 use anyhow::{bail, Context, Result};
 use clap::{Args, ValueEnum};
-use storage::{dashboard_metrics, open_local, unix_time_seconds, DashboardMetrics, ProgramMetrics};
+use storage::{
+    dashboard_metrics, open_local, unix_time_seconds, AnalyzerCalibration, DashboardMetrics,
+    ProgramMetrics, Rate,
+};
 
 const DAY: u64 = 86_400;
 
@@ -241,6 +244,37 @@ fn state_name(state: &str) -> &'static str {
         "report_ready" => "Relatório pronto",
         "human_approved_for_submission" => "Aprovado para submissão manual",
         _ => "Outro",
+    }
+}
+
+/// "2 de 3 (67%)", or a dash when nothing was judged yet.
+fn rate(rate: Rate) -> String {
+    if rate.of == 0 {
+        return "—".to_owned();
+    }
+    let percent = (rate.hits * 100 + rate.of / 2) / rate.of;
+    format!("{} de {} ({percent}%)", number(rate.hits), number(rate.of))
+}
+
+fn dismissal_status(analyzer: &AnalyzerCalibration) -> String {
+    match analyzer.false_dismissals {
+        0 if analyzer.judged == 0 => status(Status::Warning, "Sem vereditos"),
+        0 => status(Status::Good, "Nenhum"),
+        n => status(Status::Critical, &number(n)),
+    }
+}
+
+fn sample_status(analyzer: &AnalyzerCalibration, min: u64) -> String {
+    if analyzer.sufficient_sample {
+        status(
+            Status::Good,
+            &format!("{} julgados", number(analyzer.judged)),
+        )
+    } else {
+        status(
+            Status::Warning,
+            &format!("{} de {min} julgados", number(analyzer.judged)),
+        )
     }
 }
 
@@ -482,6 +516,31 @@ pub fn render(metrics: &DashboardMetrics) -> String {
             number(collector.runs_in_window),
             number(collector.complete_runs_in_window),
             number(collector.observations_in_window),
+        );
+    }
+    html.push_str("</tbody></table></div></section>");
+
+    html.push_str(
+        "<section class=\"card\"><h2>Calibração da análise</h2><div class=\"scroll\"><table>\
+         <thead><tr><th>Analisador</th><th>Amostra</th><th>Concordância</th>\
+         <th title=\"Válidos entre os escalados para revisão humana\">Escalados válidos</th><th title=\"Inválidos entre os descartados\">Descartes corretos</th>\
+         <th title=\"Descartados pela análise e validados por pessoa\">Válidos descartados</th><th class=\"n\">Pendentes</th></tr></thead><tbody>",
+    );
+    if metrics.calibration.is_empty() {
+        html.push_str("<tr><td colspan=\"7\">Nenhuma disposição registrada.</td></tr>");
+    }
+    for analyzer in &metrics.calibration {
+        let _ = write!(
+            html,
+            "<tr><td><code>{}</code></td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td>\
+             <td class=\"n\">{}</td></tr>",
+            escape(&analyzer.analyzer),
+            sample_status(analyzer, storage::MIN_CALIBRATION_SAMPLE),
+            rate(analyzer.agreement),
+            rate(analyzer.escalation_precision),
+            rate(analyzer.dismissal_precision),
+            dismissal_status(analyzer),
+            number(analyzer.recorded.saturating_sub(analyzer.judged)),
         );
     }
     html.push_str("</tbody></table></div></section>");

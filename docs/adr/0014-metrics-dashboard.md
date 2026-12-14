@@ -8,7 +8,7 @@ O M7 pede um painel de métricas. A pessoa operadora precisa ver a fila de revis
 
 1. **Só agregados.** `storage::dashboard_metrics` devolve contagens, horários e valores por programa e por coletor. Nenhum host, URL, título, texto de afirmação, ID de achado ou conteúdo de evidência sai por esse caminho, e os testes conferem isso no JSON e no HTML. Os IDs de programa e os nomes de coletor aparecem, porque o operador precisa deles e eles já seguem um contrato de identificador.
 2. **Leitura consistente.** Todas as consultas rodam numa única transação de leitura, então os números vêm do mesmo estado do banco, sem tomar o lock de escrita.
-3. **Um arquivo estático.** `prometheus-worker dashboard --db … --out painel.html` grava um HTML sem script e sem recurso externo, com `Content-Security-Policy: default-src 'none'`. A gravação é atômica, por arquivo temporário e renomeação. `--format json` imprime as mesmas métricas para outras ferramentas.
+3. **Um arquivo estático.** `prometheus-worker dashboard --db … --out painel.html` grava um HTML sem script e sem recurso externo, com `Content-Security-Policy: default-src 'none'`. A gravação é atômica, por um arquivo temporário exclusivo de cada execução e renomeação. Um `--out` que aponte para o banco, por outro caminho equivalente ou para os arquivos `-wal`, `-shm` e `-journal`, é recusado antes da leitura. `--format json` imprime as mesmas métricas para outras ferramentas.
 4. **O que o painel mostra.**
    - **Número principal:** achados aguardando revisão humana, com a espera mais antiga.
    - **Indicadores:** programas com escopo ativo, ativos, observações na janela, achados corroborados por duas fontes, relatórios aguardando aprovação e gasto com modelos por moeda.
@@ -25,4 +25,4 @@ O M7 pede um painel de métricas. A pessoa operadora precisa ver a fila de revis
 
 - O painel não tem atualização própria. Um timer do systemd pode gerá-lo depois do backup diário. A cópia para o celular é feita pela pessoa operadora, porque o Tailscale fica restrito à API de controle.
 - O gasto com modelos fica em zero até o M4 gravar `llm_calls`.
-- As métricas de calibração da triagem ficam para o M7d.
+- As métricas de calibração da triagem entram no M7d (ADR 0015).
