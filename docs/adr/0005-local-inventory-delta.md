@@ -43,11 +43,11 @@ cargo test -p prometheus-worker --test passive_live
 
 ## Controle
 
-Configure `PROMETHEUS_WORKER_ID`, `PROMETHEUS_CONTROL_KEY_ID` e `PROMETHEUS_CONTROL_KEY` nos dois nós. A origem do controle é HTTPS ou HTTP com endereço numérico de loopback para ensaio local. `prometheus-control serve` escuta em `127.0.0.1:8765` por padrão. Para acesso entre nós, publique somente a rota de controle por um proxy HTTPS restrito à tailnet. Sincronize os relógios dos nós. O TTL do receptor deve exceder o intervalo de `prometheus-worker heartbeat`.
+Configure `PROMETHEUS_WORKER_ID`, `PROMETHEUS_CONTROL_KEY_ID` e `PROMETHEUS_CONTROL_KEY` nos dois nós. A origem do controle é HTTPS ou HTTP com endereço numérico de loopback para ensaio local. `prometheus-control serve` escuta em `127.0.0.1:8765` por padrão. Com o controle no telefone, os eventos são buscados pelo controle em vez de enviados a ele (ver a [ADR 0016](0016-phone-collects-worker-events.md)). Para envio direto entre nós, publique somente a rota de controle por um proxy HTTPS restrito à tailnet. Sincronize os relógios dos nós. O TTL do receptor deve exceder o intervalo de `prometheus-worker heartbeat`.
 
 Para Telegram, configure `PROMETHEUS_TELEGRAM_TOKEN` e `PROMETHEUS_TELEGRAM_CHAT_ID` no controle. O chat recebe contagens e alertas de disponibilidade. O polling descarta o conteúdo recebido e não executa comandos. Na ausência dessas duas variáveis, os avisos são registrados localmente.
 
-O build do controle para `aarch64-unknown-linux-musl` precisa de um compilador C que gere objetos AArch64 para a dependência criptográfica de rustls. Em um host x86-64 com Clang e o target Rust instalado:
+O telefone usa o build nativo do Termux ([ADR 0003](0003-topology-three-nodes-cross-build.md)). O build de verificação do controle para `aarch64-unknown-linux-musl` precisa de um compilador C que gere objetos AArch64 para a dependência criptográfica de rustls. Em um host x86-64 com Clang e o target Rust instalado:
 
 ```sh
 CC_aarch64_unknown_linux_musl=clang \

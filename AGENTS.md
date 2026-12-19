@@ -24,7 +24,7 @@ Leia a [RFC](docs/rfc/0001-prometheus-architecture.md), o [modelo de ameaças](d
 - Preserve observações e auditoria. Guarde SQLite WAL em SSD local. Identidade, observação e interpretação são entidades distintas. Deduplicação mantém associações reversíveis e `algorithm_version`.
 - Redija conteúdo localmente antes de persistir ou enviar a LLM, Telegram ou logs. Zero segredos em logs, fixtures ou relatórios. Configure modelos e budgets por programa e use cache content-addressed antes de qualquer provedor.
 - Exija evidências de fontes independentes e revisão humana para afirmações e submissão. Toda confirmação exige identidade do revisor, chat, TTL, nonce, hash da operação, snapshot vigente e consumo atômico. Restrinja Tailscale à API de controle, sem SSH ou banco.
-- Mire `target-cpu=x86-64` no FX-6300. No Note 10 use `aarch64-unknown-linux-musl` com CRT estático e rustls quando houver TLS.
+- Mire `target-cpu=x86-64` no FX-6300. No Note 10 implante o build nativo do Termux (`aarch64-linux-android`), porque o binário musl estático não resolve nomes no Android ([ADR 0003](docs/adr/0003-topology-three-nodes-cross-build.md)). Use `aarch64-unknown-linux-musl` só como verificação de compilação ARM64 na Build Factory. Use rustls quando houver TLS.
 
 ## Rust e aceite
 
@@ -39,6 +39,8 @@ cargo build --release --target x86_64-unknown-linux-gnu -p prometheus-worker
 rustup target add aarch64-unknown-linux-musl
 cargo build --release --target aarch64-unknown-linux-musl -p prometheus-control
 ```
+
+O build musl não valida o artefato implantado no Note 10. Para isso, siga o build e as conferências do [runbook do Redmi](docs/runbooks/deploy-redmi-note10-termux.md) no próprio telefone.
 
 Antes de qualquer commit ou PR:
 

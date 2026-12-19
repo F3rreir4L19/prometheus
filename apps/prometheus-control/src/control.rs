@@ -11,7 +11,8 @@ use axum::{
     Json, Router,
 };
 use control_protocol::{
-    valid_identifier, ControlEvent, PassiveRunSummary, SignedEnvelope, MIN_KEY_BYTES,
+    valid_identifier, ControlEvent, EnvelopeError, EventsRequest, PassiveRunSummary,
+    SignedEnvelope, MAX_QUEUED_AGE_SECONDS, MIN_KEY_BYTES,
 };
 use thiserror::Error;
 use tokio::{sync::mpsc, time::Instant};
@@ -72,6 +73,26 @@ impl ControlPlane {
             key,
             ttl_secs,
             unix_now()?,
+            Instant::now(),
+            reviews,
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn started_at(
+        worker_id: &str,
+        key_id: &str,
+        key: &[u8],
+        ttl_secs: u64,
+        started_at: u64,
+        reviews: Option<Arc<ReviewDesk>>,
+    ) -> Result<(Self, NoticeReceivers), ControlSettingsError> {
+        Self::at(
+            worker_id.into(),
+            key_id.into(),
+            key.to_vec(),
+            ttl_secs,
+            started_at,
             Instant::now(),
             reviews,
         )
@@ -143,12 +164,49 @@ impl ControlPlane {
     }
 
     fn receive_at(&self, envelope: SignedEnvelope, now: u64, instant: Instant) -> StatusCode {
+        self.receive_within(envelope, now, instant, self.0.ttl_secs)
+    }
+
+    /// Receive an event collected from the worker's relay. Summaries and review requests may have
+    /// waited there while the phone was offline, so they get the relay's age limit. Heartbeats
+    /// keep the liveness TTL, and every other check is the same.
+    pub(crate) fn receive_collected(&self, envelope: SignedEnvelope, now: u64) -> StatusCode {
+        self.receive_within(envelope, now, Instant::now(), MAX_QUEUED_AGE_SECONDS)
+    }
+
+    /// Sign a request for the worker's queued events.
+    pub(crate) fn events_request(
+        &self,
+        issued_at: u64,
+        sequence: u64,
+        delivered: Vec<String>,
+    ) -> Result<SignedEnvelope, EnvelopeError> {
+        let state = &self.0;
+        SignedEnvelope::sign(
+            state.key_id.clone(),
+            ControlEvent::EventsRequested(EventsRequest {
+                worker_id: state.worker_id.clone(),
+                issued_at,
+                sequence,
+                delivered,
+            }),
+            &state.key,
+        )
+    }
+
+    fn receive_within(
+        &self,
+        envelope: SignedEnvelope,
+        now: u64,
+        instant: Instant,
+        queued_ttl_secs: u64,
+    ) -> StatusCode {
         let state = &self.0;
         if envelope.key_id != state.key_id || envelope.verify(&state.key).is_err() {
             return StatusCode::UNAUTHORIZED;
         }
         if let ControlEvent::ReviewRequested(payload) = envelope.payload {
-            return self.receive_review(payload, now);
+            return self.receive_review(payload, now, queued_ttl_secs);
         }
         let (worker_id, issued_at, sequence) = match &envelope.payload {
             ControlEvent::Heartbeat(event) => (&event.worker_id, event.issued_at, event.sequence),
@@ -161,9 +219,9 @@ impl ControlPlane {
                 (&event.worker_id, event.issued_at, event.sequence)
             }
             // Review traffic never enters through the worker event route.
-            ControlEvent::ReviewRequested(_) | ControlEvent::ReviewConfirmed(_) => {
-                return StatusCode::FORBIDDEN
-            }
+            ControlEvent::ReviewRequested(_)
+            | ControlEvent::ReviewConfirmed(_)
+            | ControlEvent::EventsRequested(_) => return StatusCode::FORBIDDEN,
         };
         if worker_id != &state.worker_id {
             return StatusCode::FORBIDDEN;
@@ -171,9 +229,13 @@ impl ControlPlane {
         let Some(age_secs) = now.checked_sub(issued_at) else {
             return StatusCode::CONFLICT;
         };
+        let ttl_secs = match envelope.payload {
+            ControlEvent::Heartbeat(_) => state.ttl_secs,
+            _ => queued_ttl_secs,
+        };
         // Events from the startup second are fenced off with past sessions. This
         // avoids accepting a captured message again after a control restart.
-        if issued_at <= state.started_at || age_secs >= state.ttl_secs || sequence == 0 {
+        if issued_at <= state.started_at || age_secs >= ttl_secs || sequence == 0 {
             return StatusCode::CONFLICT;
         }
         let order = (issued_at, sequence);
@@ -197,16 +259,21 @@ impl ControlPlane {
             ControlEvent::PassiveRunSummary(event) => {
                 return self.receive_summary(&mut status, event, order, instant);
             }
-            ControlEvent::ReviewRequested(_) | ControlEvent::ReviewConfirmed(_) => {
-                return StatusCode::FORBIDDEN
-            }
+            ControlEvent::ReviewRequested(_)
+            | ControlEvent::ReviewConfirmed(_)
+            | ControlEvent::EventsRequested(_) => return StatusCode::FORBIDDEN,
         }
         StatusCode::NO_CONTENT
     }
 
     /// An approval announced by the worker. Delivery must be fresh; the worker repeats every
     /// check when the confirmation comes back.
-    fn receive_review(&self, payload: control_protocol::ApprovalPayload, now: u64) -> StatusCode {
+    fn receive_review(
+        &self,
+        payload: control_protocol::ApprovalPayload,
+        now: u64,
+        ttl_secs: u64,
+    ) -> StatusCode {
         let state = &self.0;
         let Some(reviews) = &state.reviews else {
             return StatusCode::FORBIDDEN;
@@ -214,7 +281,7 @@ impl ControlPlane {
         if payload.issued_at <= state.started_at
             || now
                 .checked_sub(payload.issued_at)
-                .is_none_or(|age| age >= state.ttl_secs)
+                .is_none_or(|age| age >= ttl_secs)
         {
             return StatusCode::CONFLICT;
         }

@@ -32,6 +32,20 @@ pub enum ControlEvent {
     PassiveRunSummary(PassiveRunSummary),
     /// From the control plane to the worker: a reviewer pressed "approve" for one approval.
     ReviewConfirmed(ReviewConfirmation),
+    /// From the control plane to the worker: hand over the queued events (ADR 0016).
+    EventsRequested(EventsRequest),
+}
+
+impl ControlEvent {
+    pub fn issued_at(&self) -> u64 {
+        match self {
+            Self::Heartbeat(event) => event.issued_at,
+            Self::ReviewRequested(event) => event.issued_at,
+            Self::PassiveRunSummary(event) => event.issued_at,
+            Self::ReviewConfirmed(event) => event.issued_at,
+            Self::EventsRequested(event) => event.issued_at,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -78,6 +92,28 @@ pub struct ReviewConfirmation {
     pub chat_id: i64,
     pub issued_at: u64,
 }
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct EventsRequest {
+    pub worker_id: String,
+    pub issued_at: u64,
+    pub sequence: u64,
+    /// Signatures of the envelopes already handled, which the worker can drop.
+    pub delivered: Vec<String>,
+}
+
+/// The worker's answer to `EventsRequested`. Each event keeps its own signature.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct EventBatch {
+    pub events: Vec<SignedEnvelope>,
+}
+
+/// Queued events, besides the latest heartbeat, that one batch can carry.
+pub const MAX_QUEUED_EVENTS: usize = 64;
+/// How long a queued summary or review request can wait for the control plane.
+pub const MAX_QUEUED_AGE_SECONDS: u64 = 3_600;
 
 #[derive(Debug, Error)]
 pub enum EnvelopeError {

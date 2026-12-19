@@ -124,9 +124,9 @@ Não registre os valores em log, histórico do shell nem tickets. Para trocar um
 
 ## Heartbeat e API de revisão
 
-`prometheus-heartbeat.service` envia heartbeats assinados ao controle no celular. A unidade só alcança endereços da tailnet (`100.64.0.0/10` e `fd7a:115c:a1e0::/48`). `PROMETHEUS_CONTROL_URL` é a origem HTTPS do controle na tailnet.
+`prometheus-heartbeat.service` entrega heartbeats assinados ao `serve-review`, e o controle no celular os busca ali ([ADR 0016](../adr/0016-phone-collects-worker-events.md)). A unidade só alcança loopback, e `PROMETHEUS_CONTROL_URL` é `http://127.0.0.1:8766`. Use o mesmo endereço em `--control-url` de `approval issue` e `passive-sync`.
 
-`prometheus-review-api.service` roda o `serve-review` em `127.0.0.1:8766`, com acesso só a loopback ([ADR 0009](../adr/0009-review-approvals.md)). O controle chega até ele pelo proxy da tailnet, na porta que o Grant libera ao telefone (`tcp:8443`, ver o [runbook do Redmi](deploy-redmi-note10-termux.md)):
+`prometheus-review-api.service` roda o `serve-review` em `127.0.0.1:8766`, com acesso só a loopback e com as chaves de `review.env` e `control.env` ([ADR 0009](../adr/0009-review-approvals.md)). O controle chega até ele pelo proxy da tailnet, na porta que o Grant libera ao telefone (`tcp:8443`, ver o [runbook do Redmi](deploy-redmi-note10-termux.md)):
 
 ```sh
 sudo install -o root -g root -m 0644 deploy/fx6300/systemd/prometheus-heartbeat.service deploy/fx6300/systemd/prometheus-review-api.service /etc/systemd/system/
@@ -144,7 +144,7 @@ O `passive-sync` com provedores (`crtsh`, `subfinder`) acessa serviços externos
 
 ## Verificação das unidades
 
-As seis unidades passam em `systemd-analyze verify`, e `make verify-units` falha se a exposição de alguma passar de 2,0. A exposição medida por `systemd-analyze security` é 0,4 no backup e no painel, 1,1 na API de revisão e 1,2 no heartbeat. Antes de liberar, rode no FX-6300:
+As seis unidades passam em `systemd-analyze verify`, e `make verify-units` falha se a exposição de alguma passar de 2,0. A exposição medida por `systemd-analyze security` é 0,4 no backup e no painel, 1,1 na API de revisão e no heartbeat. Antes de liberar, rode no FX-6300:
 
 ```sh
 for unit in /etc/systemd/system/prometheus-*.service; do

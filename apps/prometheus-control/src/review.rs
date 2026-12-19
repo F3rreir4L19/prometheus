@@ -306,6 +306,26 @@ impl Delivery {
     }
 }
 
+/// A route on the worker's origin, which must be HTTPS or numeric loopback HTTP.
+pub(crate) fn worker_endpoint(origin: &str, path: &str) -> Option<Url> {
+    let mut endpoint = Url::parse(origin).ok()?;
+    let loopback = match endpoint.host() {
+        Some(Host::Ipv4(addr)) => addr.is_loopback(),
+        Some(Host::Ipv6(addr)) => addr.is_loopback(),
+        _ => false,
+    };
+    if !(endpoint.scheme() == "https" || (endpoint.scheme() == "http" && loopback))
+        || !endpoint.username().is_empty()
+        || endpoint.password().is_some()
+        || endpoint.query().is_some()
+        || endpoint.fragment().is_some()
+    {
+        return None;
+    }
+    endpoint.set_path(path);
+    Some(endpoint)
+}
+
 /// Client for the worker's loopback review API, published through the restricted proxy.
 pub struct WorkerReviewClient {
     client: reqwest::Client,
@@ -314,21 +334,8 @@ pub struct WorkerReviewClient {
 
 impl WorkerReviewClient {
     pub fn new(origin: &str) -> Result<Self, ReviewSettingsError> {
-        let mut endpoint = Url::parse(origin).map_err(|_| ReviewSettingsError::WorkerUrl)?;
-        let loopback = match endpoint.host() {
-            Some(Host::Ipv4(addr)) => addr.is_loopback(),
-            Some(Host::Ipv6(addr)) => addr.is_loopback(),
-            _ => false,
-        };
-        if !(endpoint.scheme() == "https" || (endpoint.scheme() == "http" && loopback))
-            || !endpoint.username().is_empty()
-            || endpoint.password().is_some()
-            || endpoint.query().is_some()
-            || endpoint.fragment().is_some()
-        {
-            return Err(ReviewSettingsError::WorkerUrl);
-        }
-        endpoint.set_path("/v1/review/confirm");
+        let endpoint =
+            worker_endpoint(origin, "/v1/review/confirm").ok_or(ReviewSettingsError::WorkerUrl)?;
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(10))
             .redirect(reqwest::redirect::Policy::none())

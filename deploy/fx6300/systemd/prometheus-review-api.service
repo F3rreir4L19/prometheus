@@ -1,5 +1,6 @@
-# Loopback review API that applies signed confirmations from the control plane (ADR 0009). It is
-# reachable from the tailnet only through `tailscale serve` on the port the Grant allows.
+# Loopback review API that applies signed confirmations from the control plane (ADR 0009) and
+# holds worker events until the control plane collects them (ADR 0016). It is reachable from the
+# tailnet only through `tailscale serve` on the port the Grant allows.
 [Unit]
 Description=Prometheus worker review API (loopback)
 After=network.target
@@ -11,6 +12,8 @@ Group=prometheus
 UMask=0077
 # PROMETHEUS_REVIEW_KEY_ID and PROMETHEUS_REVIEW_KEY. The file is root:prometheus 0640.
 EnvironmentFile=/etc/prometheus-worker/review.env
+# PROMETHEUS_WORKER_ID, PROMETHEUS_CONTROL_KEY_ID and PROMETHEUS_CONTROL_KEY, for the relay.
+EnvironmentFile=/etc/prometheus-worker/control.env
 ExecStart=/usr/local/bin/prometheus-worker serve-review --db /var/lib/prometheus-worker/prometheus.sqlite --reviewers /etc/prometheus-worker/reviewers.yaml --listen 127.0.0.1:8766
 Restart=on-failure
 RestartSec=5s

@@ -11,7 +11,7 @@ O Prometheus registra mudanças de superfície autorizada e organiza evidências
 i7 Ultra / 32 GB (WSL2 ou Debian em Hyper-V)
     ├── Codex + Antigravity, CI e fixtures
     ├── release GNU x86-64 baseline ───► FX-6300 / Debian Minimal
-    └── release ARM64 musl estático ────► Redmi Note 10 / Termux
+    └── código-fonte, build nativo ─────► Redmi Note 10 / Termux
 
 FX-6300 / Data Plane                     Redmi Note 10 / Control Plane
 worker + SSD local + SQLite WAL          controle + watchdog com bateria

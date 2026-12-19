@@ -14,5 +14,5 @@ Comandos, resultados, fixtures e alvos de build exercitados.
 - [ ] Operações locais respeitam limites de bytes, tempo, fila e concorrência; nenhum comando é interpolado.
 - [ ] Auditoria e observações são imutáveis; agrupamentos são reversíveis.
 - [ ] Evidências, revisão humana, TTL, nonce, CAS e ausência de submissão automática foram revisados.
-- [ ] Revisei os builds baseline x86-64 e ARM64 musl e a restrição do Control Plane conforme impacto.
+- [ ] Revisei os builds baseline x86-64 e ARM64 (musl na Build Factory, nativo no Termux) e a restrição do Control Plane conforme impacto.
 - [ ] Formato, Clippy, testes e Shadow Mode passam.
