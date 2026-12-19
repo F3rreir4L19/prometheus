@@ -47,7 +47,7 @@ Configure `PROMETHEUS_WORKER_ID`, `PROMETHEUS_CONTROL_KEY_ID` e `PROMETHEUS_CONT
 
 Para Telegram, configure `PROMETHEUS_TELEGRAM_TOKEN` e `PROMETHEUS_TELEGRAM_CHAT_ID` no controle. O chat recebe contagens e alertas de disponibilidade. O polling descarta o conteúdo recebido e não executa comandos. Na ausência dessas duas variáveis, os avisos são registrados localmente.
 
-O build do controle para `aarch64-unknown-linux-musl` precisa de um compilador C que gere objetos AArch64 para a dependência criptográfica de rustls. Em um host x86-64 com Clang e o target Rust instalado:
+O telefone usa o build nativo do Termux ([ADR 0003](0003-topology-three-nodes-cross-build.md)). O build de verificação do controle para `aarch64-unknown-linux-musl` precisa de um compilador C que gere objetos AArch64 para a dependência criptográfica de rustls. Em um host x86-64 com Clang e o target Rust instalado:
 
 ```sh
 CC_aarch64_unknown_linux_musl=clang \
