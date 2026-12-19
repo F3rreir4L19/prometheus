@@ -1,10 +1,10 @@
-use std::{env, future, net::SocketAddr, sync::Arc};
+use std::{env, future, net::SocketAddr, sync::Arc, time::Duration};
 
 use anyhow::{anyhow, ensure, Context, Result};
 use clap::{Parser, Subcommand};
 use prometheus_control::{
     drain_notifications, drain_review_prompts, parse_reviewers, ControlPlane, ReviewDesk,
-    ReviewPrompt, Telegram, WorkerReviewClient,
+    ReviewPrompt, Telegram, WorkerEventCollector, WorkerReviewClient,
 };
 use tokio::sync::mpsc;
 
@@ -24,13 +24,20 @@ enum Command {
         listen: SocketAddr,
         #[arg(long, default_value_t = 45, value_parser = clap::value_parser!(u64).range(2..=3600))]
         ttl_secs: u64,
+        /// How often to collect events from PROMETHEUS_WORKER_EVENTS_URL, when it is set.
+        #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(u64).range(1..=300))]
+        collect_secs: u64,
     },
 }
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     match Cli::parse().command {
-        Some(Command::Serve { listen, ttl_secs }) => serve(listen, ttl_secs).await,
+        Some(Command::Serve {
+            listen,
+            ttl_secs,
+            collect_secs,
+        }) => serve(listen, ttl_secs, collect_secs).await,
         None => {
             println!("prometheus-control: offline bootstrap");
             Ok(())
@@ -38,7 +45,7 @@ async fn main() -> Result<()> {
     }
 }
 
-async fn serve(listen: SocketAddr, ttl_secs: u64) -> Result<()> {
+async fn serve(listen: SocketAddr, ttl_secs: u64, collect_secs: u64) -> Result<()> {
     ensure!(
         listen.ip().is_loopback(),
         "control API requires a loopback listener"
@@ -56,6 +63,17 @@ async fn serve(listen: SocketAddr, ttl_secs: u64) -> Result<()> {
     };
     let (plane, notices) =
         ControlPlane::new(worker, key_id, key.into_bytes(), ttl_secs, desk.clone())?;
+    let collector = match env::var("PROMETHEUS_WORKER_EVENTS_URL") {
+        Ok(url) => {
+            ensure!(
+                collect_secs < ttl_secs,
+                "events must be collected more often than the heartbeat TTL"
+            );
+            Some(WorkerEventCollector::new(&url, plane.clone())?)
+        }
+        Err(env::VarError::NotPresent) => None,
+        Err(env::VarError::NotUnicode(_)) => return Err(anyhow!("invalid worker events URL")),
+    };
     let mut telegram = Telegram::from_environment()?;
     if let (Some(desk), Some(client)) = (desk, worker_client) {
         let Some(bot) = telegram.take() else {
@@ -78,12 +96,19 @@ async fn serve(listen: SocketAddr, ttl_secs: u64) -> Result<()> {
             None => future::pending().await,
         }
     };
+    let collect = async {
+        match collector {
+            Some(collector) => collector.run(Duration::from_secs(collect_secs)).await,
+            None => future::pending().await,
+        }
+    };
     tokio::select! {
         result = axum::serve(listener, plane.router()) => result.context("control listener failed"),
         _ = plane.watchdog() => Ok(()),
         _ = drain_notifications(notices, telegram.as_ref()) => Ok(()),
         _ = poll => Ok(()),
         _ = prompts => Ok(()),
+        _ = collect => Ok(()),
     }
 }
 

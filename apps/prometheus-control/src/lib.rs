@@ -1,11 +1,13 @@
 //! Read-only worker health and aggregate notifications.
 
+mod collect;
 mod control;
 mod notifications;
 mod review;
 
 use axum::{http::StatusCode, routing::get, Router};
 
+pub use collect::{CollectSettingsError, WorkerEventCollector};
 pub use control::{ControlPlane, ControlSettingsError};
 pub use notifications::{
     drain_notifications, drain_review_prompts, Notice, NoticeReceivers, Telegram,

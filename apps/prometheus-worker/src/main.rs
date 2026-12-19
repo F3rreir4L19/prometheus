@@ -21,6 +21,7 @@ mod eval;
 mod finding;
 mod passive;
 mod platforms;
+mod relay;
 mod report;
 mod web;
 

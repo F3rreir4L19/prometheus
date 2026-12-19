@@ -24,9 +24,10 @@ use storage::{
 };
 
 use crate::{
-    control::ControlSender,
+    control::{ControlIdentity, ControlSender},
     database::{self, emit},
     passive::read_bounded,
+    relay::{self, EventRelay},
 };
 
 /// A confirmation older or newer than this is refused before touching the database.
@@ -264,10 +265,14 @@ pub async fn serve(args: ServeReviewArgs) -> Result<()> {
         key_id,
         key,
     });
-    let router = Router::new()
+    let mut router = Router::new()
         .route("/v1/review/confirm", post(confirm_route))
-        .layer(DefaultBodyLimit::max(MAX_ENVELOPE_BYTES))
         .with_state(api);
+    // The control plane cannot accept connections on the phone, so it collects events here.
+    if let Some(identity) = ControlIdentity::optional()? {
+        router = router.merge(relay::router(EventRelay::new(identity)));
+    }
+    let router = router.layer(DefaultBodyLimit::max(MAX_ENVELOPE_BYTES));
     let listener = tokio::net::TcpListener::bind(args.listen)
         .await
         .context("could not bind the review listener")?;

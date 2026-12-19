@@ -31,14 +31,32 @@ pub struct ControlSender {
     key: Vec<u8>,
 }
 
-impl ControlSender {
-    #[cfg(target_os = "linux")]
-    pub(crate) fn is_local(&self) -> bool {
-        self.endpoint.scheme() == "http"
+/// The worker identity and the signing key shared with the control plane.
+pub(crate) struct ControlIdentity {
+    pub worker_id: String,
+    pub key_id: String,
+    pub key: Vec<u8>,
+}
+
+impl ControlIdentity {
+    const VARIABLES: [&'static str; 3] = [
+        "PROMETHEUS_WORKER_ID",
+        "PROMETHEUS_CONTROL_KEY_ID",
+        "PROMETHEUS_CONTROL_KEY",
+    ];
+
+    /// `None` when nothing is configured. A partial configuration is an error.
+    pub fn optional() -> Result<Option<Self>> {
+        if Self::VARIABLES
+            .iter()
+            .all(|name| env::var_os(name).is_none())
+        {
+            return Ok(None);
+        }
+        Self::from_environment().map(Some)
     }
 
-    pub fn new(origin: &str) -> Result<Self> {
-        let endpoint = event_endpoint(origin)?;
+    fn from_environment() -> Result<Self> {
         let worker_id =
             env::var("PROMETHEUS_WORKER_ID").map_err(|_| anyhow!("missing worker identity"))?;
         let key_id =
@@ -54,6 +72,27 @@ impl ControlSender {
             key.len() >= MIN_KEY_BYTES,
             "control signing key is too short"
         );
+        Ok(Self {
+            worker_id,
+            key_id,
+            key,
+        })
+    }
+}
+
+impl ControlSender {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn is_local(&self) -> bool {
+        self.endpoint.scheme() == "http"
+    }
+
+    pub fn new(origin: &str) -> Result<Self> {
+        let endpoint = event_endpoint(origin)?;
+        let ControlIdentity {
+            worker_id,
+            key_id,
+            key,
+        } = ControlIdentity::from_environment()?;
         let client = Client::builder()
             .timeout(Duration::from_secs(5))
             .redirect(reqwest::redirect::Policy::none())

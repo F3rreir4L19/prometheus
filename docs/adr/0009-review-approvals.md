@@ -30,8 +30,8 @@ Uma aprovação nasce `pending`, sem dados de consumo. Ela sai de `pending` uma 
 
 ## Fluxo com o Telegram (M5b)
 
-1. `approval issue --control-url` emite a aprovação e a anuncia ao controle num `review_requested` assinado com a chave do worker.
-2. O controle aceita o anúncio só se a revisão estiver configurada, se ele tiver sido emitido depois que o controle iniciou e se chegar dentro do TTL do canal de eventos. Ele guarda a aprovação em memória, no máximo 64 pendentes, com descarte das vencidas, e recusa um anúncio repetido.
+1. `approval issue --control-url` emite a aprovação e a anuncia ao controle num `review_requested` assinado com a chave do worker. Com o controle no telefone, o anúncio fica no `serve-review` até o controle buscá-lo ([ADR 0016](0016-phone-collects-worker-events.md)).
+2. O controle aceita o anúncio só se a revisão estiver configurada, se ele tiver sido emitido depois que o controle iniciou e se chegar dentro do TTL do canal de eventos (ou, quando buscado na fila do worker, dentro do TTL da própria aprovação). Ele guarda a aprovação em memória, no máximo 64 pendentes, com descarte das vencidas, e recusa um anúncio repetido.
 3. O Telegram recebe uma mensagem com um botão **Aprovar**. O `callback_data` é `approve:` mais 32 caracteres hex: o SHA-256 da chave de revisão, do ID da aprovação e do nonce. Quem não tem a chave não consegue adivinhá-lo, ele não revela o nonce e cabe no limite de 64 bytes. A mensagem mostra só os 12 primeiros caracteres do ID da aprovação e do hash da operação, e o tempo restante.
 4. No clique, o controle exige que o usuário do Telegram esteja na allowlist (`PROMETHEUS_REVIEWERS`, com entradas `id:usuário_telegram:chat`) e que o chat da mensagem seja o chat dele e o chat de notificações. Então assina um `review_confirmed` com a chave de revisão e o entrega ao worker.
 5. `serve-review`, que escuta só em loopback e fica atrás do proxy restrito da tailnet, aplica a mesma validação de `approval confirm`. Ele responde 200 ao consumir, 409 com o motivo quando recusa e 401 para assinatura inválida, com corpo limitado a 16 KiB.

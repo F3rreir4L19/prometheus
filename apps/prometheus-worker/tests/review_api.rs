@@ -11,7 +11,9 @@ use std::{
 
 use anyhow::{ensure, Context, Result};
 use axum::{body::Bytes, http::StatusCode, routing::post, Router};
-use control_protocol::{ControlEvent, ReviewConfirmation, SignedEnvelope};
+use control_protocol::{
+    ControlEvent, EventBatch, EventsRequest, ReviewConfirmation, SignedEnvelope,
+};
 use serde_json::Value;
 
 const CONTROL_KEY: &str = "control-key-0123456789abcdef0123456789";
@@ -245,5 +247,100 @@ fn the_review_api_only_listens_on_loopback() -> Result<()> {
         .output()?;
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("loopback"));
+    Ok(())
+}
+
+/// ADR 0016: the senders deliver over loopback and a signed request collects what they left.
+#[tokio::test(flavor = "multi_thread")]
+async fn queued_events_are_collected_with_a_signed_request() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("relay.sqlite");
+    seed(&db).await?;
+    let reviewers = dir.path().join("reviewers.yaml");
+    std::fs::write(&reviewers, "reviewers: []\n")?;
+    let mut child = worker()
+        .args(["serve-review", "--db"])
+        .arg(&db)
+        .arg("--reviewers")
+        .arg(&reviewers)
+        .args(["--listen", "127.0.0.1:0"])
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().context("stdout")?).read_line(&mut line)?;
+    let _server = Server(child);
+    let address: Value = serde_json::from_str(&line)?;
+    let origin = format!(
+        "http://{}",
+        address["listening"].as_str().unwrap_or_default()
+    );
+
+    let sent = worker()
+        .args(["heartbeat", "--once", "--control-url", &origin])
+        .output()?;
+    ensure!(
+        sent.status.success(),
+        "{}",
+        String::from_utf8_lossy(&sent.stderr)
+    );
+    let ticket = json(
+        &worker()
+            .args(["approval", "--db"])
+            .arg(&db)
+            .args(["issue", "--program", "lab-inventory", "--review", "rev"])
+            .args(["--operation-hash", OPERATION, "--control-url", &origin])
+            .output()?,
+    )?;
+
+    let client = reqwest::Client::new();
+    let collect = |key: &str, sequence: u64, delivered: Vec<String>| {
+        let request = SignedEnvelope::sign(
+            "control-key".into(),
+            ControlEvent::EventsRequested(EventsRequest {
+                worker_id: "worker-1".into(),
+                issued_at: now(),
+                sequence,
+                delivered,
+            }),
+            key.as_bytes(),
+        );
+        let call = client.post(format!("{origin}/v1/worker-events/collect"));
+        async move { anyhow::Ok(call.json(&request?).send().await?) }
+    };
+    assert_eq!(collect(REVIEW_KEY, 1, vec![]).await?.status().as_u16(), 401);
+    let batch: EventBatch = collect(CONTROL_KEY, 2, vec![]).await?.json().await?;
+    let [heartbeat, review] = batch.events.as_slice() else {
+        anyhow::bail!("expected a heartbeat and a review request");
+    };
+    for event in [heartbeat, review] {
+        event.verify(CONTROL_KEY.as_bytes())?;
+    }
+    assert!(matches!(heartbeat.payload, ControlEvent::Heartbeat(_)));
+    let ControlEvent::ReviewRequested(request) = &review.payload else {
+        anyhow::bail!("expected a review request");
+    };
+    assert_eq!(request.approval_id.0, ticket["approval_id"]);
+
+    let delivered = batch.events.iter().map(|e| e.signature.clone()).collect();
+    let batch: EventBatch = collect(CONTROL_KEY, 3, delivered).await?.json().await?;
+    assert!(batch.events.is_empty());
+    Ok(())
+}
+
+#[test]
+fn the_relay_refuses_a_partial_control_configuration() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let reviewers = dir.path().join("reviewers.yaml");
+    std::fs::write(&reviewers, "reviewers: []\n")?;
+    let output = worker()
+        .env_remove("PROMETHEUS_CONTROL_KEY")
+        .args(["serve-review", "--db"])
+        .arg(dir.path().join("db.sqlite"))
+        .arg("--reviewers")
+        .arg(&reviewers)
+        .args(["--listen", "127.0.0.1:0"])
+        .output()?;
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("missing control signing key"));
     Ok(())
 }

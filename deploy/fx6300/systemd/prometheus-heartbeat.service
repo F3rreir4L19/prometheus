@@ -1,8 +1,8 @@
-# Signed heartbeats to the control plane on the phone (ADR 0003). Only the tailnet is reachable.
+# Signed heartbeats left on the local relay, where the phone collects them (ADR 0016). Only
+# loopback is reachable.
 [Unit]
 Description=Prometheus worker heartbeat
-After=network-online.target tailscaled.service
-Wants=network-online.target
+After=prometheus-review-api.service
 
 [Service]
 Type=simple
@@ -10,7 +10,7 @@ User=prometheus
 Group=prometheus
 UMask=0077
 # PROMETHEUS_WORKER_ID, PROMETHEUS_CONTROL_KEY_ID, PROMETHEUS_CONTROL_KEY and
-# PROMETHEUS_CONTROL_URL (the control plane's tailnet HTTPS origin). root:prometheus 0640.
+# PROMETHEUS_CONTROL_URL (the review API on loopback). root:prometheus 0640.
 EnvironmentFile=/etc/prometheus-worker/control.env
 ExecStart=/usr/local/bin/prometheus-worker heartbeat --control-url ${PROMETHEUS_CONTROL_URL} --interval-secs 15
 Restart=always
@@ -18,8 +18,7 @@ RestartSec=10s
 MemoryMax=256M
 TasksMax=16
 NoNewPrivileges=yes
-# Tailscale addresses only: 100.64.0.0/10 and fd7a:115c:a1e0::/48.
-IPAddressAllow=100.64.0.0/10 fd7a:115c:a1e0::/48
+IPAddressAllow=localhost
 IPAddressDeny=any
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 ProtectSystem=strict
